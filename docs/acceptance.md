@@ -34,12 +34,18 @@ example:
 BOX_EXIT_BEFORE_FRAME=0.0.3 "/Applications/Box Dev.app/Contents/MacOS/Box Dev"
 ```
 
-These commands show the installed version and every other copy of Box Dev on the VM:
+These commands show the installed version and every other copy of Box Dev on the VM. Rune
+keeps the replaced copy beside the installed one under a hidden name until the update ends:
 
 ```sh
 defaults read "/Applications/Box Dev.app/Contents/Info" CFBundleShortVersionString
+find /Applications -maxdepth 1 -name '.Box Dev.app.*'
 find ~/Library/Application\ Support/com.joancaron.box.dev -name 'Box Dev.app'
 ```
+
+To see the version of another copy, run `defaults read "<copy>/Contents/Info"
+CFBundleShortVersionString`. Box Dev deletes copies that a stopped update left behind when
+it checks for updates, ten seconds after it opens. Look for them before you open Box Dev.
 
 ## 1. Install A
 
@@ -64,7 +70,7 @@ Then publish **B = 0.0.3** with `patch`. All remaining cases use A and B.
 | 2a. Ready action | Install A. Type text in Base64. Wait up to ten minutes. | **Box 0.0.3 is ready — Restart to update** shows above 0.0.2. The full label stays in the 76 pt rail at 639 and 640 pt, with the drawer open and closed (⌘B). VoiceOver reads the full label as a button. |
 | 2b. Restart from the rail | Continue 2a. Click the ready action. | Box Dev closes without a warning. Within seconds 0.0.3 opens on Home with Base64 empty. The rail shows 0.0.3 and no action. Example 1 works offline. No other copy is found. |
 | 2c. Restart from the alert | Install A. Choose **Check for Updates…** at once. | The menu item is off while Box checks. The alert says “Box 0.0.3 is ready.” with **Restart** and **Later**. **Restart** gives the result of 2b. |
-| 2d. Later, close, then quit | Install A. Check manually and choose **Later**. Close the window with ⌘W. Click Box Dev in the Dock. Quit with ⌘Q. Open Box Dev. | After **Later** the ready action stays. After ⌘W Box Dev keeps running and 0.0.2 stays installed. The Dock opens Home with Base64 empty. After ⌘Q nothing opens, 0.0.3 is installed and no other copy is found. Box Dev opens 0.0.3. |
+| 2d. Later, close, then quit | Install A. Check manually and choose **Later**. Type text in Base64. Close the window with ⌘W. Click Box Dev in the Dock. Quit with ⌘Q. Open Box Dev. | After **Later** the ready action stays. After ⌘W Box Dev keeps running and 0.0.2 stays installed. The Dock opens Home with Base64 empty. After ⌘Q nothing opens, 0.0.3 is installed and no other copy is found. Box Dev opens 0.0.3. |
 
 ## 3. Fallbacks and rejections
 
@@ -129,12 +135,20 @@ that copy with `pkill -KILL -x "Box Dev"` and start it from Terminal again.
 | --- | --- | --- |
 | 4a. No first frame | Install A offline and quit it. Start it with `BOX_EXIT_BEFORE_FRAME=0.0.3`. Wait for the ready action and click it. Quit and open Box Dev. Leave it open for ten minutes. Then check manually and choose **Later**. Quit. | 0.0.2 reopens within five seconds. The rail shows “Box couldn't start 0.0.3, so it reopened 0.0.2.” once: it is gone after the next launch. Automatic checks offer nothing. The manual check offers 0.0.3 again. Quitting leaves 0.0.2 installed. |
 | 4b. Two failed swaps | Install A offline and quit it. Start it with the `before_swap` rule above. Click the ready action. Repeat once from Terminal. Check manually. | After each failure 0.0.2 reopens. After the second, the rail shows **Download Box 0.0.3** and the manual check says “Box couldn’t stage version 0.0.3.” 0.0.2 keeps working. |
-| 4c. Failed rollback | Install A offline and quit it. Use the rule `{"site":"rollback_fail","action":{"fail":"acceptance"}}` and start A with both switches. Click the ready action. | Nothing reopens. 0.0.3 is installed and `find` shows a complete 0.0.2. Box Dev from Applications opens 0.0.3. |
-| 4d. Interruption | Install A. In Terminal, run `until pkill -STOP -f -- --apply-update; do :; done`. Click the ready action. When the loop ends, run `pkill -KILL -f -- --apply-update`. | Nothing reopens. Either 0.0.2 is installed and `find` shows a complete 0.0.3, or 0.0.3 is installed and `find` shows a complete 0.0.2. Box Dev from Applications opens. |
+| 4c. Failed rollback | Install A offline and quit it. Use the rule `{"site":"rollback_fail","action":{"fail":"acceptance"}}` and start A with both switches. Click the ready action. | Nothing reopens. 0.0.3 is installed and the hidden copy in /Applications is a complete 0.0.2. Box Dev from Applications opens 0.0.3. |
+| 4d. Interruption | Install A. Wait for the ready action. In Terminal, run the commands below, then click the ready action. If 0.0.3 opens, the helper finished first: start the case again. | Nothing reopens. 0.0.3 is installed and the hidden copy in /Applications is a complete 0.0.2. Box Dev from Applications opens 0.0.3. |
 | 4e. Update on quit does not open | Install A. Wait for the ready action. Quit. Start Box Dev with `BOX_EXIT_BEFORE_FRAME=0.0.3`. Then follow [Reinstall an earlier version](../README.md#reinstall-an-earlier-version) with 0.0.2. | After the quit, 0.0.3 is installed and no other copy is found. Box Dev exits without a window. After the reinstall, 0.0.2 opens and offers 0.0.3 again. |
 
-Rune's fault hooks on macOS can only make a step fail, so 4d stops and kills the helper
-to interrupt it. After 4c and 4d, also reinstall A from its DMG. It must open.
+Rune's fault hooks on macOS can only make a step fail. So 4d waits until the helper has
+swapped the apps and started 0.0.3, then stops the helper and kills both:
+
+```sh
+until helper=$(pgrep -f -- --apply-update); do :; done
+until pgrep -P "$helper" -x "Box Dev" >/dev/null; do :; done
+kill -STOP "$helper"; pkill -KILL -P "$helper" -x "Box Dev"; kill -KILL "$helper"
+```
+
+After 4c and 4d, also reinstall A from its DMG. It must open.
 
 ## Observed results
 

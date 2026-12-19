@@ -8,7 +8,7 @@ use rune_update::{
     macos::{MacPlatform, MacUpdateConfig, bundle, receipt},
     model::UpdateError,
     platform::{LastApplyFailure, Platform},
-    store::{FileUpdateStore, MemoryUpdateStore, UpdateStore},
+    store::{FileUpdateStore, MemoryUpdateStore, StoreData, UpdateStore},
     transport::Transport,
 };
 use std::{
@@ -197,6 +197,18 @@ fn verify_build(
     Err(UpdateError::verification("Unexpected staged version"))
 }
 
+/// Quitting has no first-frame check, so it never installs a release that already failed.
+fn installable(
+    data: &StoreData,
+    version: &str,
+    digest: &str,
+    current: &str,
+    relaunch: bool,
+) -> Result<bool, UpdateError> {
+    let failed = data.is_quarantined(version, Some(digest)) || data.is_mechanism_blocked(version);
+    Ok(feed::sequence(version)? > feed::sequence(current)? && (relaunch || !failed))
+}
+
 /// Hands the staged app to Rune's helper, which waits for Box to exit and swaps the bundles.
 /// With `relaunch`, the helper opens the new version and restores this one if no first frame
 /// appears in 5 seconds. Adoption reruns every trust check first. Box must exit after `Ok`.
@@ -211,12 +223,13 @@ pub(super) fn install(
         .ok_or_else(|| UpdateError::verification("No staged app"))?;
     let (version, digest) = (staged.version, staged.sha256);
     let file = store(dir);
-    let data = file.load()?;
-    // Quitting has no first-frame check, so it never installs a release that already failed.
-    let failed =
-        data.is_quarantined(&version, Some(&digest)) || data.is_mechanism_blocked(&version);
-    if feed::sequence(&version)? <= feed::sequence(&config.current_version)? || !relaunch && failed
-    {
+    if !installable(
+        &file.load()?,
+        &version,
+        &digest,
+        &config.current_version,
+        relaunch,
+    )? {
         return Err(UpdateError::verification("Not installable"));
     }
     let platform = MacPlatform::from_bundle(
@@ -267,6 +280,28 @@ pub(super) fn test_install(root: &Path, version: &str) -> std::path::PathBuf {
     )
     .unwrap();
     exe
+}
+
+#[test]
+fn quitting_installs_only_a_newer_release_that_has_not_failed() {
+    use rune_update::store::ApplyFailureKind::{MechanismBlocked, ReplacementCrashed};
+    let installs = |data: &StoreData, version, relaunch| {
+        installable(data, version, "digest", "0.0.2", relaunch).unwrap()
+    };
+    let mut data = StoreData::default();
+    assert!(installs(&data, "0.0.3", false));
+    assert!(!installs(&data, "0.0.2", true));
+    assert!(!installs(&data, "0.0.1", true));
+
+    data.record_apply_failure("0.0.3", Some("digest"), MechanismBlocked);
+    assert!(installs(&data, "0.0.3", false));
+    data.record_apply_failure("0.0.3", Some("digest"), MechanismBlocked);
+    assert!(!installs(&data, "0.0.3", false));
+
+    // A restart that couldn't start is retried only from a manual check, with its first-frame check.
+    data.record_apply_failure("0.0.3", Some("digest"), ReplacementCrashed);
+    assert!(!installs(&data, "0.0.3", false));
+    assert!(installs(&data, "0.0.3", true));
 }
 
 #[cfg(all(test, feature = "acceptance"))]

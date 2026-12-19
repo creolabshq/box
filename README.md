@@ -33,9 +33,9 @@ If the new version does not open after a restart, Box reopens the previous
 version and tells you once above the installed version. Automatic checks then
 skip that release. **Check for Updates…** can still offer it.
 
-If the download fails, the update cannot be installed or you run Box from the
-disk image, click **Download Box X.Y.Z** above the installed version to
-download the installer in your browser.
+If the download fails, two installs of the same update fail or you run Box
+from the disk image, click **Download Box X.Y.Z** above the installed version
+to download the installer in your browser.
 You can keep working offline.
 
 ### Reinstall an earlier version
@@ -54,9 +54,10 @@ that update. Reinstall Box from a disk image if
 3. Open the disk image and drag **Box** onto **Applications**. If macOS asks,
    click **Replace**.
 
-Box can offer the same update again. Install it with
-**Restart to update**: if it does not open, Box reopens the earlier version
-and stops offering that release automatically.
+Box can offer the same update again. Click **Restart to update** before you
+quit: if the update does not open, Box reopens the earlier version and stops
+offering that release automatically. If you quit first, Box installs the
+update again without that check.
 
 ## Build and open Box Dev
 

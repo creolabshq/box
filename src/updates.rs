@@ -83,6 +83,7 @@ fn install(relaunch: bool) -> Result<(), Status> {
 
 /// Runs last as Box quits, after its windows closed: a staged release replaces this copy
 /// without relaunching. Nothing checks that it opens, so the README explains manual recovery.
+/// A quit while a check or restart holds the update lock leaves the release for the next quit.
 pub fn install_on_quit() {
     if !HANDED_OFF.load(Ordering::Acquire) {
         let _ = install(false);
@@ -325,6 +326,11 @@ mod tests {
         window.update(|app, tx| app.checked(Status::Unavailable, false, tx));
         window.frame(0.);
         assert!(!window.find_by_role("button", label).unwrap().disabled);
+        // The rollback notice was announced once and does not come back.
+        window.update(|app, tx| app.checked(Status::Rejected, false, tx));
+        window.frame(0.);
+        assert!(window.find_by_role("button", label).is_err());
+        assert!(window.find("update-notice").is_none());
     }
 
     #[test]

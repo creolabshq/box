@@ -17,7 +17,8 @@ pub(super) enum Status {
 
 pub struct Updates {
     pub(super) status: Status,
-    /// The verified release that a restart or quit installs. Rechecks and network failures keep it.
+    /// The verified release the rail offers to restart into. Rechecks and network failures keep
+    /// it. Quitting installs whatever is staged on disk, after the same checks.
     pub(super) staged: Option<String>,
     /// Says once, for this run, that a requested restart rolled back.
     pub(super) notice: Option<String>,
@@ -100,6 +101,10 @@ impl Updates {
             Status::Ready(_) | Status::Download(_) => Some(READY_REFRESH_RELEASE),
             _ => Some(DEFAULT_CHECK_INTERVAL),
         };
+        if matches!(status, Status::Ready(_) | Status::Download(_)) {
+            // An action replaces the rollback notice, which must not be announced twice.
+            self.notice = None;
+        }
         match &status {
             Status::Ready(version) => self.staged = Some(version.clone()),
             // The staged app stays on disk and verifies again before it installs.
