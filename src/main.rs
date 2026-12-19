@@ -5,7 +5,7 @@ mod conversion;
 mod tests;
 mod view;
 
-use conversion::OutOfMemory;
+use conversion::{Direction, Error};
 use rune::{
     App, AppSpec, Chord, ChordKey, ChordMod, ClipboardContent, InputCause, KeyEvent, Latest,
     LiveRegion, TextEdit, Titlebar, Tx, WakeKey,
@@ -26,7 +26,12 @@ enum Page {
 }
 
 const COPY_TIMER: WakeKey = WakeKey::new(1);
+const ERROR_TIMER: WakeKey = WakeKey::new(2);
+/// Seconds without typing before a failed conversion shows its error.
+const ERROR_DELAY: f64 = 0.6;
 const COPY_RESULT: Chord = Chord::new(ChordKey::Enter).with(ChordMod::Primary);
+const ENCODE: Chord = Chord::new(ChordKey::Char('e')).with(ChordMod::Primary);
+const DECODE: Chord = Chord::new(ChordKey::Char('d')).with(ChordMod::Primary);
 
 #[derive(Default)]
 enum Feedback {
@@ -37,17 +42,22 @@ enum Feedback {
     },
     CopyFailed,
     WorkerUnavailable,
-    OutOfMemory,
+    /// The conversion failed while the user may still be typing.
+    Pending(Error),
+    Failed(Error),
 }
 
 #[derive(Default)]
 struct BoxApp {
     page: Page,
+    direction: Direction,
     input: TextEdit,
     clipboard_revision: Option<u64>,
     result: TextEdit,
-    work: Latest<Result<String, OutOfMemory>>,
+    work: Latest<Result<String, Error>>,
     revision: u64,
+    /// When the current conversion may first show an error.
+    errors_from: f64,
     feedback: Feedback,
 }
 
@@ -66,7 +76,21 @@ impl BoxApp {
     fn reset_session(&mut self, tx: &mut Tx) {
         // A fresh editor drops the selection and undo history along with the text.
         self.input = TextEdit::default();
-        self.edited(tx);
+        self.convert(false, tx);
+    }
+
+    /// Closing the window forgets the session, so it reopens on Home, empty, in Encode.
+    fn close(&mut self, tx: &mut Tx) {
+        self.direction = Direction::default();
+        self.reset_session(tx);
+        self.open_home(tx);
+    }
+
+    fn set_direction(&mut self, direction: Direction, tx: &mut Tx) {
+        if self.direction != direction {
+            self.direction = direction;
+            self.convert(false, tx);
+        }
     }
 
     fn paste(&mut self, content: &ClipboardContent, _: &mut Tx) -> bool {
@@ -97,55 +121,95 @@ impl BoxApp {
         // Rune reports macOS yank as Paste, but skips the clipboard hook.
         // Remove that edit from history so it can't restore text from before Clear.
         let clipboard = self.clipboard_revision.take();
-        if tx.input_cause() == Some(InputCause::Paste)
-            && clipboard != Some(self.input.content_revision())
-        {
+        let cause = tx.input_cause();
+        if cause == Some(InputCause::Paste) && clipboard != Some(self.input.content_revision()) {
             let mut before = self.input.clone();
             before.undo();
             self.input.amend_text(std::mem::take(&mut before.text));
             self.input.set_selection(before.anchor, before.focus);
             return;
         }
+        let typing = !matches!(cause, Some(InputCause::Paste | InputCause::Drop));
+        self.convert(typing, tx);
+    }
+
+    /// Starts converting the input again and drops the previous result, error and timers
+    /// at once. While `typing`, an error waits for a pause before it shows.
+    fn convert(&mut self, typing: bool, tx: &mut Tx) {
         self.work.cancel();
         self.result = TextEdit::default();
         self.revision += 1;
         self.feedback = Feedback::None;
         tx.cancel_wake(COPY_TIMER);
+        tx.cancel_wake(ERROR_TIMER);
+        let now = tx.clock();
+        self.errors_from = if typing { now + ERROR_DELAY } else { now };
         if self.input.text.is_empty() {
             return;
         }
         let Ok(input) = snapshot(&self.input.text) else {
-            self.feedback = Feedback::OutOfMemory;
+            self.fail(Error::OutOfMemory, now, tx);
             return;
         };
-        self.work.request(input, |input| conversion::encode(&input));
+        let direction = self.direction;
+        self.work
+            .request(input, move |input| conversion::convert(direction, &input));
         // Latest drops the request if its worker pool cannot start a thread.
         if !self.work.is_busy() {
             self.feedback = Feedback::WorkerUnavailable;
         }
     }
 
+    /// Shows a conversion error once typing pauses. VoiceOver hears it only on the tool,
+    /// and the editor's description exposes it on return from Home.
+    fn fail(&mut self, error: Error, now: f64, tx: &mut Tx) {
+        if now < self.errors_from {
+            self.feedback = Feedback::Pending(error);
+            tx.wake_at_key(ERROR_TIMER, self.errors_from);
+            return;
+        }
+        self.feedback = Feedback::Failed(error);
+        if self.page == Page::Base64 {
+            tx.announce(view::explain(error), LiveRegion::Assertive);
+        }
+    }
+
     fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let mut changed = false;
         if matches!(self.feedback, Feedback::Copied { until } if now >= until) {
             self.feedback = Feedback::None;
-            return true;
+            changed = true;
         }
-        let Some(answer) = self.work.take() else {
-            return false;
-        };
-        match answer {
-            Ok(text) => self.result = TextEdit::new(text),
-            Err(_) => self.feedback = Feedback::OutOfMemory,
+        if let Feedback::Pending(error) = self.feedback
+            && now >= self.errors_from
+        {
+            self.fail(error, now, tx);
+            changed = true;
         }
-        tx.instant();
-        true
+        if let Some(answer) = self.work.take() {
+            match answer {
+                Ok(text) => self.result = TextEdit::new(text),
+                Err(error) => self.fail(error, now, tx),
+            }
+            tx.instant();
+            changed = true;
+        }
+        changed
     }
 
     fn shortcut(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
-        if self.page != Page::Base64 || !COPY_RESULT.matches(event) {
+        if self.page != Page::Base64 {
             return false;
         }
-        self.copy(tx);
+        if COPY_RESULT.matches(event) {
+            self.copy(tx);
+        } else if ENCODE.matches_tx(event, tx) {
+            self.set_direction(Direction::Encode, tx);
+        } else if DECODE.matches_tx(event, tx) {
+            self.set_direction(Direction::Decode, tx);
+        } else {
+            return false;
+        }
         true
     }
 
@@ -177,33 +241,34 @@ impl BoxApp {
     }
 }
 
-fn snapshot(text: &str) -> Result<String, OutOfMemory> {
+fn snapshot(text: &str) -> Result<String, Error> {
     let mut owned = String::new();
     owned
         .try_reserve_exact(text.len())
-        .map_err(|_| OutOfMemory)?;
+        .map_err(|_| Error::OutOfMemory)?;
     owned.push_str(text);
     Ok(owned)
 }
 
-fn main() {
-    let (name, id) = APP;
-    rune::set_app_id(id);
-    if !rune::single_instance(id) {
-        return;
-    }
+/// The Box window and its hooks, as `main` runs it and the tests drive it.
+fn app() -> App<BoxApp> {
     let spec = AppSpec {
         min_size: Some((460., 400.)),
         setup: Some(|app: &mut BoxApp, waker| app.work.set_waker(waker)),
         poll: Some(BoxApp::poll),
         on_key: Some(BoxApp::shortcut),
-        ..AppSpec::new(name, (1000., 680.), BoxApp::default, view::window)
+        ..AppSpec::new(APP.0, (1000., 680.), BoxApp::default, view::window)
     };
     App::new(spec)
         .titlebar(Titlebar::new(view::HEADER))
-        .on_close(|app, tx| {
-            app.reset_session(tx);
-            app.open_home(tx);
-        })
-        .run();
+        .on_close(BoxApp::close)
+}
+
+fn main() {
+    let id = APP.1;
+    rune::set_app_id(id);
+    if !rune::single_instance(id) {
+        return;
+    }
+    app().run();
 }
