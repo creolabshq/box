@@ -2,13 +2,12 @@ use crate::APP;
 use rune_update::{
     MacTeamPolicy,
     config::UpdaterConfig,
-    feed::{CheckCtx, FeedOutcome, StaticJsonFeed},
-    model::{InstallKind, Payload, TargetArch, TargetOs, TargetPlatform, UpdateError},
+    feed::{CheckCtx, FeedCandidate, FeedOutcome, StaticJsonFeed},
+    model::{InstallKind, TargetArch, TargetOs, TargetPlatform, UpdateError},
     store::UpdateStore,
-    transport::{HttpRequest, Transport, copy_verified},
+    transport::Transport,
     trust::{SignatureMode, TargetSigningMeta, TrustPolicy},
 };
-use std::{fs, path::Path};
 
 #[cfg(test)]
 mod tests;
@@ -33,45 +32,6 @@ pub(super) fn config(version: &str, key: [u8; 32], team: &str) -> UpdaterConfig 
             ..Default::default()
         },
         ..UpdaterConfig::new(APP.0, version)
-    }
-}
-
-pub(super) struct Release {
-    pub version: String,
-    zip: Payload,
-}
-
-impl Release {
-    pub fn digest(&self) -> String {
-        self.zip.checksum.to_hex()
-    }
-
-    pub fn download(
-        &self,
-        config: &UpdaterConfig,
-        transport: &dyn Transport,
-        path: &Path,
-    ) -> Result<(), UpdateError> {
-        let response = transport.get(&HttpRequest {
-            url: self.zip.url.clone(),
-            headers: vec![("User-Agent".into(), config.effective_user_agent())],
-            timeout: Some(config.effective_download_timeout()),
-        })?;
-        if response.status != 200 {
-            return Err(UpdateError::io("Could not download Box"));
-        }
-        let mut file = fs::File::create_new(path).map_err(|e| UpdateError::io(e.to_string()))?;
-        copy_verified(
-            response.body,
-            &mut file,
-            self.zip.size,
-            self.zip.checksum,
-            |_, _| {},
-        )
-        .map(|_| ())
-        .inspect_err(|_| {
-            let _ = fs::remove_file(path);
-        })
     }
 }
 
@@ -139,7 +99,7 @@ pub(super) fn latest(
     config: &UpdaterConfig,
     transport: &dyn Transport,
     store: &dyn UpdateStore,
-) -> Result<Option<Release>, UpdateError> {
+) -> Result<Option<Box<FeedCandidate>>, UpdateError> {
     let feed = StaticJsonFeed::new(format!("{REPO}/releases/latest/download/latest.json"))
         .with_expected_identity("box", "desktop", "stable");
     let ctx = CheckCtx {
@@ -163,24 +123,26 @@ pub(super) fn latest(
         &[("User-Agent".into(), config.effective_user_agent())],
     )?;
     validate_manifest(&manifest.body)?;
-    let FeedOutcome::Available(candidate) = feed.parse_body(&manifest.body, &ctx, false)? else {
+    let FeedOutcome::Available(mut candidate) = feed.parse_body(&manifest.body, &ctx, false)?
+    else {
         return Err(invalid());
     };
-    let version = candidate.offer.version;
-    let number = sequence(&version)?;
+    let version = &candidate.offer.version;
+    let number = sequence(version)?;
     let current = sequence(&config.current_version)?;
     if number == 0
         || candidate.offer.sequence != Some(number)
         || candidate.target_key != ZIP
-        || candidate.fallback_target_key.as_deref() != Some(DMG)
+        || candidate.fallback_target_key.take().as_deref() != Some(DMG)
         || candidate.required
         || candidate.rollout_percent != 100
     {
         return Err(invalid());
     }
-    let zip = candidate.offer.payload.ok_or_else(invalid)?;
-    let dmg = candidate.fallback.ok_or_else(invalid)?;
-    if dmg.url != installer(&version)
+    let zip = candidate.offer.payload.as_ref().ok_or_else(invalid)?;
+    // The DMG is only for the manual installer. Never pass it to Rune for staging.
+    let dmg = candidate.fallback.take().ok_or_else(invalid)?;
+    if dmg.url != installer(version)
         || zip.url != format!("{REPO}/releases/download/v{version}/Box-mac-arm64.zip")
     {
         return Err(invalid());
@@ -189,7 +151,7 @@ pub(super) fn latest(
     let mut state = store.load()?;
     let mut changed = false;
     for (target_key, payload, scope) in
-        [(ZIP, &zip, "stable"), (DMG, &dmg, "stable/macos-arm64-dmg")]
+        [(ZIP, zip, "stable"), (DMG, &dmg, "stable/macos-arm64-dmg")]
     {
         let next = config
             .trust
@@ -199,7 +161,7 @@ pub(super) fn latest(
                     artifact: &candidate.artifact,
                     channel: &candidate.channel,
                     sequence: number,
-                    version: &version,
+                    version,
                     target_key,
                     size: payload.size,
                     checksum: payload.checksum,
@@ -213,5 +175,5 @@ pub(super) fn latest(
     if changed {
         store.save(&state)?;
     }
-    Ok((number > current).then_some(Release { version, zip }))
+    Ok((number > current).then_some(candidate))
 }

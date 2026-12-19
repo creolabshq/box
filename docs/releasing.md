@@ -4,8 +4,8 @@ The [Release workflow](../.github/workflows/release.yml) publishes one version o
 `main`. It makes the installer and the update from the same signed app. In `creolabshq/box`
 it releases **Box**. In `creolabshq/box-release-test` it builds **Box Dev** for acceptance
 tests. Both builds embed the repository's `UPDATE_PUBLIC_KEY` and `APPLE_TEAM_ID` and
-check only that repository's stable feed. Local builds and builds from other repositories
-produce **Box Dev** with updates off.
+check only that repository's stable feed. The workflow in other repositories and the
+default local command `scripts/bundle` produce **Box Dev** with updates off.
 
 ## What the workflow does
 
@@ -146,14 +146,22 @@ take part. Box releases and installed copies of Box stay unchanged.
    point into the test repository.
 3. To republish a version for a rejection test, delete the release and its tag:
    `gh release delete v0.0.3 --cleanup-tag -R creolabshq/box-release-test`.
+   After republishing, choose **Check for Updates…** again. The installer button
+   opens a versioned link in the browser. Box cannot check the bytes the browser
+   downloads, and the same link can now point to a different DMG.
 
 ### Check a signed update on a development Mac
 
+To build the acceptance edition locally, set `UPDATE_PUBLIC_KEY` and `APPLE_TEAM_ID`
+from the test repository and run `scripts/bundle acceptance`. This replaces the local
+`target/Box Dev.app` with a build that checks the test feed. Run `scripts/bundle`
+again to return to the default build.
+
 Once a signed test release is available, run this from the repository root on Apple Silicon.
-The test uses a temporary Box Dev bundle with version 0.0.0. It checks the installer
-fallback on a read-only bundle, then downloads and stages the latest test release.
-It verifies the app with Gatekeeper, reuses it and checks that changing the trusted
-team prevents reuse. Neither app runs during the test.
+The test uses a temporary Box Dev bundle with version 0.0.0. It checks that Box offers
+the installer if the bundle is read-only or the staging receipt cannot be saved.
+It stages the latest test release, verifies it with Gatekeeper, reuses it and checks
+that changing the trusted team prevents reuse. Neither app runs during the test.
 
 ```sh
 repo=creolabshq/box-release-test

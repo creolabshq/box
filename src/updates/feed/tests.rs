@@ -69,7 +69,7 @@ fn older_is_current_until_a_newer_signed_release_has_been_seen() {
     };
     assert!(check(&release("0.0.1", 1)).unwrap().is_none());
     let newer = release("0.0.3", 3);
-    assert_eq!(check(&newer).unwrap().unwrap().version, "0.0.3");
+    assert_eq!(check(&newer).unwrap().unwrap().offer.version, "0.0.3");
     assert!(check(&newer).unwrap().is_some());
     assert!(check(&release("0.0.1", 1)).is_err());
     for index in 0..2 {
@@ -153,18 +153,15 @@ fn offline_checks_leave_the_last_verified_release_alone() {
 
 #[test]
 fn unavailable_or_interrupted_downloads_differ_from_tampering_and_leave_no_zip() {
+    use crate::updates::{schedule::Status, stage};
     use rune_update::model::UpdateErrorKind;
-    let dir = std::env::temp_dir().join(format!("box-zip-{}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
-    let path = dir.join("update.zip");
-    let store = rune_update::store::MemoryUpdateStore::default();
-    let config = installed();
-    let release = latest(&config, &signed(&release("0.0.3", 3)), &store)
-        .unwrap()
-        .unwrap();
+    use std::{fs, sync::Arc};
     struct Zip(u16, &'static [u8]);
     impl Transport for Zip {
         fn get(&self, req: &HttpRequest) -> Result<HttpResponse, TransportError> {
+            if req.url.ends_with("/latest.json") {
+                return signed(&release("0.0.3", 3)).get(req);
+            }
             assert_eq!(
                 req.url,
                 format!("{REPO}/releases/download/v0.0.3/Box-mac-arm64.zip")
@@ -176,17 +173,26 @@ fn unavailable_or_interrupted_downloads_differ_from_tampering_and_leave_no_zip()
             })
         }
     }
+    let root = std::env::temp_dir().join(format!("box-zip-{}", std::process::id()));
+    let exe = stage::test_install(&root, "0.0.2");
+    let dir = root.join("Updates");
+    let check = |source| {
+        let result = stage::check(&installed(), &exe, &dir, Arc::new(source));
+        assert!(
+            fs::read_dir(&dir)
+                .unwrap()
+                .all(|e| e.unwrap().path().is_file())
+        );
+        assert_eq!(fs::read(&exe).unwrap(), b"installed");
+        result
+    };
     for source in [Zip(404, b""), Zip(200, b"zi")] {
-        let err = release.download(&config, &source, &path).unwrap_err();
-        assert!(matches!(err.kind(), UpdateErrorKind::Io(_)));
-        assert!(!path.exists());
+        assert!(matches!(check(source).unwrap(), Status::Download(v) if v == "0.0.3"));
     }
     for source in [Zip(200, b"bad"), Zip(200, b"zip!")] {
-        let err = release.download(&config, &source, &path).unwrap_err();
-        assert!(matches!(err.kind(), UpdateErrorKind::Verification(_)));
-        assert!(!path.exists());
+        assert!(
+            matches!(check(source), Err(e) if matches!(e.kind(), UpdateErrorKind::Verification(_)))
+        );
     }
-    release.download(&config, &Zip(200, b"zip"), &path).unwrap();
-    assert_eq!(std::fs::read(path).unwrap(), b"zip");
-    std::fs::remove_dir_all(dir).unwrap();
+    fs::remove_dir_all(root).unwrap();
 }

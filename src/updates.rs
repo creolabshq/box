@@ -8,6 +8,7 @@ use rune_base64::STANDARD;
 use rune_update::{model::UpdateErrorKind, transport::UreqTransport};
 use schedule::Status;
 pub use schedule::Updates;
+use std::sync::Arc;
 
 #[cfg(all(feature = "distribution", feature = "acceptance"))]
 compile_error!("Box and Box Dev acceptance builds have separate update identities");
@@ -37,7 +38,7 @@ fn check() -> Status {
         &config,
         &exe,
         &dirs.state().join("Updates"),
-        &UreqTransport::new(),
+        Arc::new(UreqTransport::new()),
     ) {
         Ok(status) => status,
         Err(e) if matches!(e.kind(), UpdateErrorKind::Io(_)) => Status::Unavailable,

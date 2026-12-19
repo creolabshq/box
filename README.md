@@ -24,13 +24,15 @@ Box checks GitHub Releases in the background. To check now, choose
 without sending any text or conversion results to GitHub.
 
 If the download fails or you run Box from the disk image, click
-**Download Box X.Y.Z** above the installed version to get the installer.
+**Download Box X.Y.Z** above the installed version to download the installer
+in your browser.
 You can keep working offline.
 
 ## Build and open Box Dev
 
-Box Dev is the edition you build from source. It runs beside Box under its
-own identity and makes no update requests.
+Box Dev runs beside Box under its own identity. The default build below
+makes no update requests. Only [acceptance builds](docs/releasing.md#rehearse-with-box-dev)
+check the Box Dev test feed.
 
 Install the Xcode Command Line Tools and [rustup](https://rustup.rs/).
 From the repository root, run
