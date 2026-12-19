@@ -6,7 +6,7 @@
   ← / → or #variant-a, #variant-b, #variant-c. Astryx tokens come from
   meta/astryx@6319853 (packages/native/apple/.../Generated/*Theme.swift).
   Base64 follows the decision in creolabshq/box#5.
-  Selected in review: variant D (double drawer, after a Jawabin reference), theme Neutral with
+  Selected in review: variant D (double drawer after a Jawabin reference, Linear widths), theme Neutral with
   Astryx's own values (no changes in the Checks panel), macOS appearance with a View menu
   override. It replaced variant A. The page opens on it.
   Stone was rejected: its error colour sits too close to its focus border.
@@ -199,24 +199,33 @@ kbd{font:inherit;font-size:12px;opacity:.7;white-space:nowrap}
   .swap .ic{transform:rotate(90deg)}
 }
 
-/* Variant D: double drawer. Icon rail (Home, Tools), a Tools drawer with its entries, then the tool. */
-.frame.v-d{--dw:248px;grid-template-columns:76px var(--dw) minmax(0,1fr)}
+/* Variant D: double drawer, sized after Linear. Rail (Home, Tools), a Tools drawer with its entries, then the tool. */
+.frame.v-d{--rw:44px;--dw:200px;grid-template-columns:var(--rw) var(--dw) minmax(0,1fr)}
 .frame.v-d.sb-off,.frame.v-d[data-view=home]{--dw:0px}
 .frame.v-d.sb-off>.sb,.frame.v-d[data-view=home]>.sb{visibility:hidden}
 .frame.v-d .hd{padding-left:12px}
-.v-d>.sb{border-left:1px solid var(--line)}
-.dh{height:52px;flex:none;display:flex;align-items:center;padding:0 8px;font-weight:600}
-.rail{display:flex;flex-direction:column;align-items:center;gap:6px;padding:56px 0 14px;background:var(--body);z-index:11;user-select:none}
-.logo{width:36px;height:36px;border-radius:var(--r-el);background:var(--ac);color:var(--onac);display:grid;place-items:center;margin-bottom:10px}
-.logo .ic{width:20px;height:20px}
-.rbtn{width:44px;height:40px;display:grid;place-items:center;border:0;border-radius:var(--r-el);background:transparent;color:var(--tx2);transition:background-color 130ms var(--ease)}
-.rbtn .ic{width:18px;height:18px}
+/* The title starts at the row labels, clear of the traffic lights, which are wider than the rail. */
+.dh{height:52px;flex:none;display:flex;align-items:center;padding-left:32px;font-weight:600}
+.rail{position:relative;display:flex;flex-direction:column;align-items:center;gap:4px;padding:60px 0 12px;background:var(--body);z-index:11;user-select:none}
+.logo{width:28px;height:28px;border-radius:var(--r-in);background:var(--ac);color:var(--onac);display:grid;place-items:center;margin-bottom:8px}
+.logo .ic{width:16px;height:16px}
+.rbtn{width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:var(--r-el);background:transparent;color:var(--tx2);transition:background-color 130ms var(--ease)}
+.rbtn .ic{width:16px;height:16px}
 .rbtn:hover{background:var(--hov)}
 .rbtn[aria-current=page]{background:var(--sel);color:var(--sel-tx)}
-.rfoot{margin-top:auto;font-size:12px;line-height:20px;color:var(--tx2)}
+.rfoot{margin-top:auto;font-size:11px;line-height:16px;color:var(--tx2)}
+/* While the drawer is hidden, the title row runs over the rail, so the traffic lights sit on one background. */
+.frame.v-d:is(.sb-off,[data-view=home])>.rail{background:linear-gradient(var(--surf) 51px,var(--line) 51px 52px,var(--body) 52px)}
+.frame.v-d:is(.sb-off,[data-view=home])>.rail::after{content:"";position:absolute;top:52px;bottom:0;right:0;width:1px;background:var(--line)}
+.frame.v-d:is(.sb-off,[data-view=home])>.main{border-left-color:transparent}
+.frame.v-d:is(.sb-off,[data-view=home]) .hd{padding-left:40px}
 @container win (max-width:639px){
   .frame.v-d{--dw:0px}
-  .frame.v-d>.sb{left:76px}
+  .frame.v-d>.sb{left:var(--rw);width:200px}
+  .frame.v-d:not(.sb-open)>.rail{background:linear-gradient(var(--surf) 51px,var(--line) 51px 52px,var(--body) 52px)}
+  .frame.v-d:not(.sb-open)>.rail::after{content:"";position:absolute;top:52px;bottom:0;right:0;width:1px;background:var(--line)}
+  .frame.v-d:not(.sb-open)>.main{border-left-color:transparent}
+  .frame.v-d:not(.sb-open) .hd{padding-left:40px}
 }
 
 /* ---------- Prototype chrome. Not part of the design under review. ---------- */
@@ -285,7 +294,7 @@ const VARS = [
   {k:'a', n:'Source list', d:'Replaced by D · sidebar rows, actions in the header'},
   {k:'b', n:'Composer', d:'Tool palette, input docked at the bottom'},
   {k:'c', n:'Split panes', d:'Icon rail, input and result side by side'},
-  {k:'d', n:'Double drawer', d:'Selected · icon rail, Tools drawer with Base64'},
+  {k:'d', n:'Double drawer', d:'Selected · Linear-width rail and Tools drawer'},
 ];
 const DEV = {sel:'astryx', border:'astryx', ring:'astryx', font:'theme'};
 const R = {v:'d', theme:'Neutral', appear:'system', dev:{...DEV}};
