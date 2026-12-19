@@ -11,6 +11,7 @@ binary="$app/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$plist")"
 [ "$(lipo -archs "$binary")" = arm64 ]
 [ "$(plutil -extract CFBundleIdentifier raw "$plist")" = com.joancaron.box.dev ]
 [ "$(plutil -extract LSMinimumSystemVersion raw "$plist")" = 15.0 ]
+cmp "$(dirname "$0")/../resources/figtree.LICENSE.txt" "$app/Contents/Resources/figtree.LICENSE.txt"
 [ "$(vtool -show-build "$binary" | awk '$1 == "minos" {print $2}')" = 15.0 ]
 [ "$(find "$app" -type f \( -perm -100 -o -perm -010 -o -perm -001 \))" = "$binary" ]
 otool -L "$binary" | awk '

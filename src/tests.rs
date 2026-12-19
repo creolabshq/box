@@ -32,6 +32,203 @@ fn command(app: &mut Runtime<BoxApp>, key: Key) {
     app.frame(0.);
 }
 
+fn key(app: &mut Runtime<BoxApp>, key: Key) {
+    app.key(KeyEvent {
+        key,
+        mods: Mods::NONE,
+    });
+    app.frame(0.);
+}
+
+#[test]
+fn arrows_select_in_place_and_activation_returns_to_the_input() {
+    let mut app = open_tool();
+    app.paste("hello");
+    settle(&mut app);
+    app.focus_by_role("option", "Tools");
+    app.frame(0.);
+    for (arrow, name) in [(Key::Up, "Home"), (Key::Down, "Tools")] {
+        key(&mut app, arrow);
+        let option = app.find_by_role("option", name).unwrap();
+        assert!(option.focused && option.item_selected);
+        assert_eq!(
+            app.find_by_role("listbox", "Tools").is_ok(),
+            name == "Tools"
+        );
+    }
+    let tool = app.find_by_role("option", "Base64").unwrap();
+    assert!(tool.item_selected);
+    assert_eq!(tool.description.as_deref(), Some("Contains input"));
+    app.focus_by_role("option", "Base64");
+    app.frame(0.);
+    key(&mut app, Key::Down);
+    assert!(app.find_by_role("option", "Base64").unwrap().focused);
+    key(&mut app, Key::Enter);
+    assert!(app.state.input.focused);
+    assert_eq!(app.state.input.text, "hello");
+}
+
+#[test]
+fn both_tool_rows_report_the_visible_conversion_error() {
+    let mut app = open_tool();
+    app.paste("hello");
+    settle(&mut app);
+    app.update(|app, tx| {
+        app.feedback = Feedback::OutOfMemory;
+        app.result = TextEdit::default();
+        tx.instant();
+    });
+    app.frame(0.);
+    let input = app.find_by_role("textbox", "Text").unwrap();
+    assert!(input.focused);
+    let message = Some("Not enough memory to encode this text.");
+    assert_eq!(input.description.as_deref(), message);
+    let row = app.find_by_role("option", "Base64").unwrap();
+    assert_eq!(row.description.as_deref(), message);
+    click(&mut app, "home");
+    let row = app.find_by_role("button", "Base64").unwrap();
+    assert_eq!(row.description.as_deref(), message);
+}
+
+#[test]
+fn overlay_activation_focuses_input_and_dismissal_restores_the_prior_field() {
+    let mut app = open_tool();
+    app.set_viewport((460., 400.), 1.);
+    app.frame(0.);
+    click(&mut app, "result");
+    command(&mut app, Key::Command('b'));
+    command(&mut app, Key::Command('b'));
+    assert!(app.state.result.focused);
+    click(&mut app, "toggle-drawer");
+    click(&mut app, "drawer-base64");
+    assert!(app.find("drawer").is_none());
+    assert!(app.state.input.focused);
+    command(&mut app, Key::Command('b'));
+    app.set_viewport((640., 400.), 1.);
+    app.frame(0.);
+    assert!(app.find("scrim").is_none());
+    app.set_viewport((639., 400.), 1.);
+    app.frame(0.);
+    assert!(app.find("drawer").is_none());
+}
+
+#[test]
+fn appearance_follows_the_current_system_only_without_an_override() {
+    use rune::{ColorScheme, prefs::Prefs};
+    let mut app = open_tool();
+    let mut prefs = Prefs::memory();
+    prefs.set("appearance", "Old theme").unwrap();
+    app.state.appearance = Appearance::load(prefs);
+    assert_eq!(app.state.appearance.choice, ColorScheme::System);
+    for (name, system_dark, dark) in [
+        ("Dark", false, true),
+        ("Light", true, false),
+        ("System", true, true),
+    ] {
+        let [_, menu] = app.state.view_menu();
+        let item = menu
+            .children()
+            .unwrap()
+            .iter()
+            .find(|i| i.title() == name)
+            .unwrap();
+        app.update(|app, tx| assert!(item.invoke(app, tx)));
+        app.set_system_dark(system_dark);
+        app.frame(0.);
+        app.settle_all();
+        app.frame(0.);
+        let [_, menu] = app.state.view_menu();
+        let checked: Vec<_> = menu
+            .children()
+            .unwrap()
+            .iter()
+            .filter(|item| item.is_checked())
+            .map(|item| item.title())
+            .collect();
+        assert_eq!(checked, [name]);
+        let copy = app.find_by_role("button", "Copy result").unwrap();
+        assert_eq!(copy.fill, view::theme::neutral(dark).c.bg_accent);
+    }
+}
+
+#[test]
+fn embedded_figtree_covers_both_subsets_at_every_weight() {
+    use rune::text::{FontConfig, TextSystem, decode_woff2};
+    use view::theme::{FAMILIES, FONTS};
+    let mut system = TextSystem::with_config(
+        FontConfig::new()
+            .fonts(FONTS)
+            .families(FAMILIES.0, FAMILIES.1)
+            .system_fonts(false),
+    );
+    for (i, weight) in [400., 500., 600., 700.].into_iter().enumerate() {
+        let fonts = &FONTS[2 * i..2 * i + 2];
+        let style = rune::TextStyle::new(14., weight);
+        for (sample, bytes) in ["é", "Ł"].into_iter().zip(fonts) {
+            let layout = system.layout_rich(sample, &[], style, 1., None);
+            let mut runs = layout.lines().flat_map(|line| line.glyph_runs());
+            let run = runs.next().unwrap();
+            assert_ne!(run.glyphs().next().unwrap().id, 0);
+            let decoded = decode_woff2(bytes).unwrap();
+            assert!(run.run().font().blob.data() == decoded, "{weight} {sample}");
+        }
+    }
+}
+
+#[test]
+fn disabled_copy_dims_the_entire_button_in_both_appearances() {
+    let mut app = open_tool();
+    for (dark, accent) in [(false, 0x1b1b1b), (true, 0xf1f1f1)] {
+        app.set_system_dark(dark);
+        app.frame(0.);
+        app.settle_all();
+        app.frame(0.);
+        let copy = app.find_by_role("button", "Copy result").unwrap();
+        assert_eq!(copy.layer_opacity, 0.5);
+        assert_eq!(copy.fill, rune::Color::srgb(accent));
+    }
+}
+
+#[test]
+fn drawer_docks_at_640_and_overlays_only_the_page_at_639() {
+    let mut app = open_tool();
+    app.set_viewport((640., 440.), 1.);
+    app.frame(0.);
+    assert_eq!(app.presented("drawer").unwrap().0, [76., 0., 200., 440.]);
+    let docked = app.presented("input").unwrap().0[2];
+    command(&mut app, Key::Command('b'));
+    assert!(app.find("drawer").is_none());
+    assert_eq!(app.presented("input").unwrap().0[2], docked + 200.);
+    assert!(app.state.input.focused);
+    click(&mut app, "toggle-drawer");
+    assert_eq!(app.presented("input").unwrap().0[2], docked);
+
+    app.set_viewport((639., 440.), 1.);
+    app.frame(0.);
+    assert!(app.find("drawer").is_none());
+    for name in ["Clear", "Copy result"] {
+        assert_eq!(app.find_by_role("button", name).unwrap().rect[2], 32.);
+    }
+    click(&mut app, "input");
+    command(&mut app, Key::Command('b'));
+    assert_eq!(app.presented("drawer").unwrap().0, [76., 0., 200., 440.]);
+    assert_eq!(app.presented("scrim").unwrap().0, [76., 0., 563., 440.]);
+    assert!(app.find_by_role("option", "Base64").unwrap().focused);
+    key(&mut app, Key::Escape);
+    assert!(app.state.input.focused);
+    click(&mut app, "toggle-drawer");
+    click(&mut app, "scrim");
+    assert!(app.find("drawer").is_none());
+    assert!(
+        app.find_by_role("button", "Toggle Tools drawer")
+            .unwrap()
+            .focused
+    );
+    click(&mut app, "toggle-drawer");
+    click(&mut app, "home");
+    assert!(app.find("base64").is_some());
+}
+
 fn settle(app: &mut Runtime<BoxApp>) {
     app.frame(0.);
     let start = Instant::now();
