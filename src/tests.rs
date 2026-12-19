@@ -123,10 +123,10 @@ fn appearance_follows_the_current_system_only_without_an_override() {
     prefs.set("appearance", "Old theme").unwrap();
     app.state.appearance = Appearance::load(prefs);
     assert_eq!(app.state.appearance.choice, ColorScheme::System);
-    for (name, system_dark, dark) in [
-        ("Dark", false, true),
-        ("Light", true, false),
-        ("System", true, true),
+    for (name, override_dark) in [
+        ("Dark", Some(true)),
+        ("Light", Some(false)),
+        ("System", None),
     ] {
         let [_, menu] = app.state.view_menu();
         let item = menu
@@ -140,10 +140,6 @@ fn appearance_follows_the_current_system_only_without_an_override() {
             Appearance::load(Prefs::at(&path)).choice,
             app.state.appearance.choice
         );
-        app.set_system_dark(system_dark);
-        app.frame(0.);
-        app.settle_all();
-        app.frame(0.);
         let [_, menu] = app.state.view_menu();
         let checked: Vec<_> = menu
             .children()
@@ -153,8 +149,15 @@ fn appearance_follows_the_current_system_only_without_an_override() {
             .map(|item| item.title())
             .collect();
         assert_eq!(checked, [name]);
-        let copy = app.find_by_role("button", "Copy result").unwrap();
-        assert_eq!(copy.fill, view::theme::neutral(dark).c.bg_accent);
+        for system_dark in [false, true] {
+            app.set_system_dark(system_dark);
+            app.frame(0.);
+            app.settle_all();
+            app.frame(0.);
+            let copy = app.find_by_role("button", "Copy result").unwrap();
+            let dark = override_dark.unwrap_or(system_dark);
+            assert_eq!(copy.fill, view::theme::neutral(dark).c.bg_accent);
+        }
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -200,17 +203,21 @@ fn disabled_copy_dims_the_entire_button_in_both_appearances() {
 #[test]
 fn drawer_docks_at_640_and_overlays_only_the_page_at_639() {
     let mut app = open_tool();
+    app.set_titlebar_inset(100.);
     app.set_viewport((640., 440.), 1.);
     app.frame(0.);
     assert_eq!(app.presented("drawer").unwrap().0, [76., 0., 200., 440.]);
+    assert!(app.find_by_role("text", "Tools").unwrap().rect[0] >= 100.);
     let docked = app.presented("input").unwrap().0[2];
     command(&mut app, Key::Command('b'));
     assert!(app.find("drawer").is_none());
+    assert!(app.presented("toggle-drawer").unwrap().0[0] >= 100.);
     assert_eq!(app.presented("input").unwrap().0[2], docked + 200.);
     assert!(app.state.input.focused);
     click(&mut app, "toggle-drawer");
     assert_eq!(app.presented("input").unwrap().0[2], docked);
 
+    app.set_titlebar_inset(0.);
     app.set_full_screen_top_inset(52.);
     app.frame(0.);
     assert!(app.presented("toggle-drawer").unwrap().0[1] >= 52.);

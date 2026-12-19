@@ -58,6 +58,7 @@ pub fn window(app: &BoxApp, cx: &mut Cx<BoxApp>) -> El {
     let c = &k.c;
     let compact = cx.window_width() < DOCK_AT;
     let top = cx.full_screen_top_inset();
+    let inset = (cx.titlebar_inset() - RAIL).max(0.);
     let docked = app.page == Page::Base64 && !compact && !app.drawer_collapsed;
     let content = match app.page {
         Page::Home => home(app, k).key("home-page"),
@@ -73,7 +74,7 @@ pub fn window(app: &BoxApp, cx: &mut Cx<BoxApp>) -> El {
         .on_key_preview(BoxApp::shortcut)
         .child(rail(app, k).modal_exempt(true));
     if docked {
-        window = window.child(drawer(app, k));
+        window = window.child(drawer(app, k, inset));
     }
     window = window
         .child(el().w(1.).h_full().fill(c.border_muted))
@@ -83,17 +84,12 @@ pub fn window(app: &BoxApp, cx: &mut Cx<BoxApp>) -> El {
                 .grow(1.)
                 .min_w(0.)
                 .h_full()
-                .child(header(
-                    app,
-                    k,
-                    compact,
-                    docked || app.overlay_return.is_some(),
-                ))
+                .child(header(app, k, compact, docked, inset))
                 .child(el().h(1.).w_full().fill(c.border_muted))
                 .child(content),
         );
     if compact && let Some(trigger) = &app.overlay_return {
-        let panel = drawer(app, k)
+        let panel = drawer(app, k, inset)
             .role("dialog")
             .label("Tools")
             .on_key_preview(BoxApp::shortcut)
@@ -168,7 +164,7 @@ fn rail(app: &BoxApp, k: &Kit) -> El {
         )
 }
 
-fn drawer(app: &BoxApp, k: &Kit) -> El {
+fn drawer(app: &BoxApp, k: &Kit, inset: f32) -> El {
     let c = &k.c;
     let tool = option(k, "drawer-base64", "Base64", true)
         .w_full()
@@ -189,7 +185,7 @@ fn drawer(app: &BoxApp, k: &Kit) -> El {
             row()
                 .w_full()
                 .h(HEADER)
-                .px(8.)
+                .pl(8. + inset)
                 .center_y()
                 .window_drag()
                 .child(text("Tools").font(TITLE).color(c.text_base)),
@@ -225,7 +221,7 @@ fn with_status(row: El, app: &BoxApp, k: &Kit) -> El {
         .child(el().size(6., 6.).radius(3.).fill(color).a11y_hidden())
 }
 
-fn header(app: &BoxApp, k: &Kit, compact: bool, expanded: bool) -> El {
+fn header(app: &BoxApp, k: &Kit, compact: bool, docked: bool, inset: f32) -> El {
     let c = &k.c;
     let title = match app.page {
         Page::Home => "Home",
@@ -234,14 +230,15 @@ fn header(app: &BoxApp, k: &Kit, compact: bool, expanded: bool) -> El {
     let bar = row()
         .w_full()
         .h(HEADER - 1.)
-        .px(12.)
+        .pl(12. + if docked { 0. } else { inset })
+        .pr(12.)
         .center_y()
         .gap(8.)
         .window_drag()
         .children((app.page == Page::Base64).then(|| {
             button(k, "toggle-drawer", "Toggle Tools drawer")
                 .size(32., 32.)
-                .expanded(expanded)
+                .expanded(docked || app.overlay_return.is_some())
                 .help("Toggle Tools drawer (⌘B)")
                 .child(icon(&icons::PANEL, 16.).color(c.text_base))
                 .on_press(|app: &mut BoxApp, tx: &mut Tx| app.toggle_drawer(tx, tx.focus_visible()))

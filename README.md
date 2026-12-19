@@ -23,10 +23,10 @@ Use **Copy result** or ⌘↩ to copy the full result. You can also select
 text in either field and press ⌘C. **Clear** discards the session and its
 undo history. It leaves the clipboard unchanged.
 
-Press ⌘B on Base64 to show or hide the Tools drawer. Below 640 pt it
-opens over the editor. Press Escape or click outside the drawer to close
-it. In either navigation list, use ↑ and ↓ to select a page. Press Return
-on Tools or Base64 to focus the input.
+Press ⌘B on Base64 to show or hide the Tools drawer. Below 640 pt, the
+drawer overlays the editor. You can also close this overlay with Escape
+or by clicking the dimmed area. In either navigation list, use ↑ and ↓
+to select a page. Press Return on Tools or Base64 to focus the input.
 
 Choose **View › Appearance** to follow macOS or keep Box in Light or Dark
 mode. Box saves only this preference. Box Dev has its own setting.
