@@ -1,0 +1,49 @@
+#!/bin/bash
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+case "${1:-dev}" in
+    dev)
+        name="Box Dev"
+        id=com.joancaron.box.dev
+        features=""
+        ;;
+    distribution)
+        name=Box
+        id=com.joancaron.box
+        features=distribution
+        ;;
+    *)
+        echo "Usage: $0 [dev|distribution]" >&2
+        exit 1
+        ;;
+esac
+
+target=aarch64-apple-darwin
+cargo build --locked --release --target "$target" --target-dir target --features "$features"
+version=$(cargo pkgid --locked | sed 's/.*[#@]//')
+app="target/$name.app"
+contents="$app/Contents"
+mkdir -p "$contents/MacOS" "$contents/Resources"
+install -m 755 "target/$target/release/box-app" "$contents/MacOS/$name"
+install -m 644 resources/*.txt "$contents/Resources/"
+cat >"$contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key><string>$name</string>
+    <key>CFBundleName</key><string>$name</string>
+    <key>CFBundleDisplayName</key><string>$name</string>
+    <key>CFBundleIdentifier</key><string>$id</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>$version</string>
+    <key>CFBundleVersion</key><string>$version</string>
+    <key>LSMinimumSystemVersion</key><string>15.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+PLIST
+
+codesign --force --sign - --options runtime --timestamp=none "$app"
+echo "$app"

@@ -1,0 +1,24 @@
+#!/bin/bash
+set -euo pipefail
+trap 'echo "Bundle check failed on line $LINENO" >&2' ERR
+
+app=${1:-"target/Box Dev.app"}
+plist="$app/Contents/Info.plist"
+binary="$app/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$plist")"
+
+# macOS ships Bash 3.2, where a false [[ ... ]] does not trigger errexit.
+[ "$(uname -m)" = arm64 ]
+[ "$(lipo -archs "$binary")" = arm64 ]
+[ "$(plutil -extract CFBundleIdentifier raw "$plist")" = com.joancaron.box.dev ]
+[ "$(plutil -extract LSMinimumSystemVersion raw "$plist")" = 15.0 ]
+[ "$(vtool -show-build "$binary" | awk '$1 == "minos" {print $2}')" = 15.0 ]
+[ "$(find "$app" -type f \( -perm -100 -o -perm -010 -o -perm -001 \))" = "$binary" ]
+otool -L "$binary" | awk '
+    NR > 1 && $1 !~ /^\/(System\/Library|usr\/lib)\// { print "Unexpected library:", $1; exit 1 }
+    END { if (NR < 2) exit 1 }
+'
+
+codesign --verify --deep --strict --verbose=2 "$app"
+codesign --display --verbose=2 "$app" 2>&1 | grep -E '^CodeDirectory .*flags=.*[(,]runtime[,)]'
+entitlements=$(codesign --display --entitlements - "$app")
+[ -z "$entitlements" ]
