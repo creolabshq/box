@@ -15,3 +15,20 @@ The section of the navigation that lists each available **tool**.
 **Tool**
 
 A utility for a single task. Encoding and decoding Base64 strings are two operations of the same **tool**.
+
+### Distribution
+
+**Release**
+
+A published version of Box on GitHub Releases, from which people install Box or receive an **update**.
+_Avoid_: build, drop
+
+**Update**
+
+The move of an installed Box to a newer **release** from inside Box.
+_Avoid_: upgrade, patch
+
+**Box Dev**
+
+The edition of Box built from source for development and testing, which runs beside the installed Box under its own identity.
+_Avoid_: debug build, beta
