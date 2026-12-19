@@ -82,7 +82,7 @@ fn direction_change_keeps_the_input_and_converts_it_again() {
 
     // The encoded result goes at once. A fast worker may already show the decoded one.
     command(&mut app, Key::Command('d'));
-    assert_ne!(app.state.result.text, "Wmc9PQ==");
+    assert!(matches!(app.state.result.text.as_str(), "" | "f"));
     settle(&mut app);
     assert_eq!(app.state.input.text, "Zg==");
     assert_eq!(app.state.result.text, "f");
