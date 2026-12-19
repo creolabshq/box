@@ -113,10 +113,7 @@ fn rail(app: &BoxApp, c: &Neutral) -> El {
         .pb(14.)
         .child(el().w_full().h(HEADER).window_drag())
         .child(el().pt(4.).pb(16.).child(c.mark(36., 10.)))
-        .child(
-            nav("home", "Home", &icons::HOME, Page::Home)
-                .on_press(|s: &mut BoxApp| s.page = Page::Home),
-        )
+        .child(nav("home", "Home", &icons::HOME, Page::Home).on_press(BoxApp::open_home))
         .child(el().h(6.))
         .child(nav("tools", "Tools", &icons::WRENCH, Page::Base64).on_press(BoxApp::open_base64))
         .child(el().grow(1.))

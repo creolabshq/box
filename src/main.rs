@@ -52,8 +52,14 @@ struct BoxApp {
 }
 
 impl BoxApp {
+    fn open_home(&mut self, tx: &mut Tx) {
+        self.page = Page::Home;
+        tx.instant();
+    }
+
     fn open_base64(&mut self, tx: &mut Tx) {
         self.page = Page::Base64;
+        tx.instant();
         tx.focus("input", false);
     }
 
@@ -197,7 +203,7 @@ fn main() {
         .titlebar(Titlebar::new(view::HEADER))
         .on_close(|app, tx| {
             app.reset_session(tx);
-            app.page = Page::Home;
+            app.open_home(tx);
         })
         .run();
 }
