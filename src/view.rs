@@ -180,10 +180,17 @@ fn header(app: &BoxApp, c: &Neutral, inset: f32, compact: bool) -> El {
         return bar;
     }
     let empty = app.result.text.is_empty();
-    let caption = if matches!(app.feedback, Feedback::Copied { .. }) {
+    let copied = matches!(app.feedback, Feedback::Copied { .. });
+    let caption = if copied {
         text("Copied").key("copied")
     } else {
         text("Copy result")
+    };
+    // Without room for "Copied", a check mark confirms the copy.
+    let glyph = if copied && compact {
+        &icons::CHECK
+    } else {
+        &icons::COPY
     };
     let mut clear = c
         .button("clear", "Clear")
@@ -202,7 +209,7 @@ fn header(app: &BoxApp, c: &Neutral, inset: f32, compact: bool) -> El {
         .preserve_focus_on_press(true)
         .fill(if empty { c.accent.alpha(0.5) } else { c.accent })
         .disabled(empty)
-        .child(icon(&icons::COPY, 16.).color(c.on_accent))
+        .child(icon(glyph, 16.).color(c.on_accent))
         .on_press(BoxApp::copy);
     if compact {
         clear = clear.w(32.).help("Clear");
