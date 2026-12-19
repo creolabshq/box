@@ -92,6 +92,7 @@ fn copy_waits_for_the_clipboard_and_restarts_feedback_on_each_success() {
     );
     app.frame(0.);
     assert!(app.find("copy-error").is_some());
+    assert_eq!(app.state.result.text, &*write);
     assert!(app.take_announcements().is_empty());
 }
 

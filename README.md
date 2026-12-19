@@ -23,6 +23,10 @@ Use **Copy result** or ⌘↩ to copy the full result. You can also select
 text in either field and press ⌘C. **Clear** discards the session and its
 undo history. It leaves the clipboard unchanged.
 
+If another app replaces the clipboard during a paste, Box may add or miss
+a leading U+FEFF (byte order mark). Copy the original text again and paste
+it while the clipboard is stable.
+
 Rune keeps the last word or line deleted with shortcuts such as ⌥⌫ or ⌃K
 in a separate buffer in memory. Clear cannot erase that buffer, so Box
 blocks the macOS command that restores its contents (⌃Y). Quit Box Dev
