@@ -7,7 +7,7 @@ use rune_update::{
     machine::Target,
     macos::{MacPlatform, MacUpdateConfig, bundle, receipt},
     model::UpdateError,
-    platform::Platform,
+    platform::{LastApplyFailure, Platform},
     store::{FileUpdateStore, MemoryUpdateStore, UpdateStore},
     transport::Transport,
 };
@@ -35,21 +35,68 @@ impl Feed for VerifiedFeed {
     }
 }
 
+/// Holds the update workspace for one check or install. Bundled copies can run side by side,
+/// so the lock keeps the sequence store and receipts in sync.
+fn lock(dir: &Path) -> Result<fs::File, UpdateError> {
+    receipt::ensure_private_dir(dir).map_err(UpdateError::io)?;
+    let workspace = fs::File::open(dir).map_err(|e| UpdateError::io(e.to_string()))?;
+    workspace
+        .try_lock()
+        .map_err(|e| UpdateError::io(e.to_string()))?;
+    Ok(workspace)
+}
+
+fn store(dir: &Path) -> FileUpdateStore {
+    FileUpdateStore::new(dir.join("updater-store.json"))
+}
+
+fn mac_config() -> MacUpdateConfig {
+    MacUpdateConfig {
+        require_gatekeeper: Some(true),
+        ..Default::default()
+    }
+}
+
+/// Moves the receipt of a failed install, written by Rune's helper after Box exited, into the
+/// store, as Rune's own updater service does. Automatic checks then skip a release that
+/// couldn't start, and a second failed swap offers the installer. Returns the failure once.
+pub(super) fn recover(dir: &Path, current: &str) -> Result<Option<LastApplyFailure>, UpdateError> {
+    let _workspace = lock(dir)?;
+    fold(dir, current)
+}
+
+fn fold(dir: &Path, current: &str) -> Result<Option<LastApplyFailure>, UpdateError> {
+    let failure = receipt::peek_apply_failure_info(dir);
+    store(dir).modify(&mut |data| {
+        let cleared = data.clear_failed_apply_if_succeeded(current);
+        match &failure {
+            Some(f)
+                if !data.is_failure_already_running(current, &f.version, f.digest.as_deref()) =>
+            {
+                data.record_apply_failure(&f.version, f.digest.as_deref(), f.kind);
+                true
+            }
+            _ => cleared,
+        }
+    })?;
+    // Only a saved store may drop the receipt.
+    receipt::clear_apply_failure(dir);
+    Ok(failure)
+}
+
 /// Runs on the update worker. The installed bundle is only inspected, never replaced or launched.
+/// With `skip_failed`, a release that already failed to start counts as current.
 pub(super) fn check(
     config: &UpdaterConfig,
     executable: &Path,
     dir: &Path,
     transport: Arc<dyn Transport>,
+    skip_failed: bool,
 ) -> Result<Status, UpdateError> {
-    receipt::ensure_private_dir(dir).map_err(UpdateError::io)?;
-    // Bundled copies can run side by side. Keep the sequence store and receipts in sync.
-    let workspace = fs::File::open(dir).map_err(|e| UpdateError::io(e.to_string()))?;
-    workspace
-        .try_lock()
-        .map_err(|e| UpdateError::io(e.to_string()))?;
+    let _workspace = lock(dir)?;
+    fold(dir, &config.current_version)?;
     // Platform::check erases error kinds. Keep store I/O outside it and save before staging.
-    let file = FileUpdateStore::new(dir.join("updater-store.json"));
+    let file = store(dir);
     let previous = file.load()?;
     let store = Arc::new(MemoryUpdateStore::new(previous.clone()));
     let verified = Arc::new(VerifiedFeed::default());
@@ -62,10 +109,7 @@ pub(super) fn check(
     let platform = MacPlatform::with_engine(
         executable,
         config.clone().with_updates_dir(dir),
-        MacUpdateConfig {
-            require_gatekeeper: Some(true),
-            ..Default::default()
-        },
+        mac_config(),
         engine,
         Arc::new(DefaultHooks),
     )
@@ -100,6 +144,13 @@ pub(super) fn check(
         .ok_or_else(|| UpdateError::verification("Missing ZIP"))?
         .checksum
         .to_hex();
+    if skip_failed && next.is_quarantined(&version, Some(&digest)) {
+        return Ok(Status::Current);
+    }
+    // Rune offers the installer here only for a feed that knows the DMG link.
+    if next.is_mechanism_blocked(&version) {
+        return Ok(Status::Download(version));
+    }
     let matching_receipt =
         || receipt::read_staged_receipt(dir).filter(|r| r.version == version && r.sha256 == digest);
     if matching_receipt().is_some() {
@@ -116,23 +167,84 @@ pub(super) fn check(
         }
         return Err(UpdateError::verification(error));
     }
+    verify_build(&platform, dir, &config.bundle_id, &version, &digest)?;
+    Ok(Status::Ready(version))
+}
 
-    // Rune checks CFBundleShortVersionString. Box also sets CFBundleVersion to X.Y.Z.
-    let ready = matching_receipt()
+/// Rune checks CFBundleShortVersionString. Box also sets CFBundleVersion to X.Y.Z.
+fn verify_build(
+    platform: &MacPlatform,
+    dir: &Path,
+    bundle_id: &str,
+    version: &str,
+    digest: &str,
+) -> Result<(), UpdateError> {
+    let ready = receipt::read_staged_receipt(dir)
+        .filter(|r| r.version == version && r.sha256 == digest)
         .and_then(|r| r.ready_dir(dir))
         .ok_or_else(|| UpdateError::verification("Missing staged app"))?;
     let build = bundle::find_app_bundle(&ready.join("unpacked"))
         .ok()
         .and_then(|app| bundle::read_plist_identity_with_key(&app, "CFBundleVersion").ok());
-    if !build.is_some_and(|(id, build)| id == config.bundle_id && build == version) {
-        receipt::clear_staged_receipt(dir);
-        // Rune keeps stages from a live process. Only remove this release in our staging root.
-        if ready.parent() == Some(platform.stage_root().as_path()) {
-            let _ = fs::remove_dir_all(ready);
-        }
-        return Err(UpdateError::verification("Unexpected staged version"));
+    if build.is_some_and(|(id, build)| id == bundle_id && build == version) {
+        return Ok(());
     }
-    Ok(Status::Ready(version))
+    receipt::clear_staged_receipt(dir);
+    // Rune keeps stages from a live process. Only remove this release in our staging root.
+    if ready.parent() == Some(platform.stage_root().as_path()) {
+        let _ = fs::remove_dir_all(ready);
+    }
+    Err(UpdateError::verification("Unexpected staged version"))
+}
+
+/// Hands the staged app to Rune's helper, which waits for Box to exit and swaps the bundles.
+/// With `relaunch`, the helper opens the new version and restores this one if no first frame
+/// appears in 5 seconds. Adoption reruns every trust check first. Box must exit after `Ok`.
+pub(super) fn install(
+    config: &UpdaterConfig,
+    executable: &Path,
+    dir: &Path,
+    relaunch: bool,
+) -> Result<(), UpdateError> {
+    let _workspace = lock(dir)?;
+    let staged = receipt::read_staged_receipt(dir)
+        .ok_or_else(|| UpdateError::verification("No staged app"))?;
+    let (version, digest) = (staged.version, staged.sha256);
+    let file = store(dir);
+    let data = file.load()?;
+    // Quitting has no first-frame check, so it never installs a release that already failed.
+    let failed =
+        data.is_quarantined(&version, Some(&digest)) || data.is_mechanism_blocked(&version);
+    if feed::sequence(&version)? <= feed::sequence(&config.current_version)? || !relaunch && failed
+    {
+        return Err(UpdateError::verification("Not installable"));
+    }
+    let platform = MacPlatform::from_bundle(
+        executable,
+        config.clone().with_updates_dir(dir),
+        mac_config(),
+        None,
+        Arc::new(file),
+        Arc::new(DefaultHooks),
+    )
+    .filter(|platform| platform.bundle().version == config.current_version)
+    .ok_or_else(|| UpdateError::verification("Invalid Box installation"))?;
+    // A copy on the DMG would only record a failed swap.
+    bundle::check_replaceable(&platform.bundle().path, &config.app_name)
+        .map_err(UpdateError::io)?;
+    if !platform
+        .adopt_persisted_stage(&version, &digest)
+        .map_err(UpdateError::verification)?
+    {
+        return Err(UpdateError::verification("Invalid staged app"));
+    }
+    verify_build(&platform, dir, &config.bundle_id, &version, &digest)?;
+    if relaunch {
+        platform.install().map_err(UpdateError::verification)
+    } else {
+        platform.install_on_quit();
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -179,7 +291,7 @@ fn stage_box_dev_release() {
         .unwrap();
     let mut config = feed::config("0.0.0", key, team);
     let transport = Arc::new(UreqTransport::new());
-    let run = |config: &UpdaterConfig| check(config, &exe, &dir, transport.clone());
+    let run = |config: &UpdaterConfig| check(config, &exe, &dir, transport.clone(), true);
     let staged = || {
         receipt::read_staged_receipt(&dir)
             .unwrap()

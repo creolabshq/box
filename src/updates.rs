@@ -3,52 +3,104 @@ mod schedule;
 mod stage;
 
 use crate::{APP, BoxApp};
-use rune::{MenuItem, MessageDialog, Tx, WakeKey, dirs::AppDirs};
+use rune::{MenuItem, MessageButton, MessageDialog, Tx, WakeKey, dirs::AppDirs};
 use rune_base64::STANDARD;
-use rune_update::{model::UpdateErrorKind, transport::UreqTransport};
+use rune_update::{
+    config::UpdaterConfig,
+    model::{UpdateError, UpdateErrorKind},
+    store::ApplyFailureKind,
+    transport::UreqTransport,
+};
 use schedule::Status;
 pub use schedule::Updates;
-use std::sync::Arc;
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 #[cfg(all(feature = "distribution", feature = "acceptance"))]
 compile_error!("Box and Box Dev acceptance builds have separate update identities");
 
 const CHECK: WakeKey = WakeKey::new(3);
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[cfg(any(feature = "distribution", feature = "acceptance"))]
 const PINS: Option<(&str, &str)> = Some((env!("UPDATE_PUBLIC_KEY"), env!("APPLE_TEAM_ID")));
 #[cfg(not(any(feature = "distribution", feature = "acceptance")))]
 const PINS: Option<(&str, &str)> = None;
 
-fn check() -> Status {
+/// Set once Rune's helper waits for this process, so quitting doesn't hand off twice.
+static HANDED_OFF: AtomicBool = AtomicBool::new(false);
+
+/// The pinned trust, this executable and its update workspace.
+fn context() -> Result<(UpdaterConfig, PathBuf, PathBuf), Status> {
     let Some((key, team)) = PINS else {
-        return Status::Unavailable;
+        return Err(Status::Unavailable);
     };
     let Some(key) = STANDARD
         .decode(key)
         .ok()
         .and_then(|key| key.try_into().ok())
     else {
-        return Status::Rejected;
+        return Err(Status::Rejected);
     };
-    let config = feed::config(env!("CARGO_PKG_VERSION"), key, team);
     let (Some(dirs), Ok(exe)) = (AppDirs::new(APP.1), std::env::current_exe()) else {
-        return Status::Unavailable;
+        return Err(Status::Unavailable);
     };
-    match stage::check(
-        &config,
-        &exe,
-        &dirs.state().join("Updates"),
-        Arc::new(UreqTransport::new()),
-    ) {
-        Ok(status) => status,
-        Err(e) if matches!(e.kind(), UpdateErrorKind::Io(_)) => Status::Unavailable,
-        Err(_) => Status::Rejected,
+    Ok((
+        feed::config(VERSION, key, team),
+        exe,
+        dirs.state().join("Updates"),
+    ))
+}
+
+fn status(error: UpdateError) -> Status {
+    if matches!(error.kind(), UpdateErrorKind::Io(_)) {
+        Status::Unavailable
+    } else {
+        Status::Rejected
     }
+}
+
+fn check(manual: bool) -> Status {
+    let (config, exe, dir) = match context() {
+        Ok(context) => context,
+        Err(status) => return status,
+    };
+    let transport = Arc::new(UreqTransport::new());
+    stage::check(&config, &exe, &dir, transport, !manual).unwrap_or_else(status)
+}
+
+/// Starts Rune's helper for the staged release. Box must exit once this returns `Ok`.
+fn install(relaunch: bool) -> Result<(), Status> {
+    let (config, exe, dir) = context()?;
+    stage::install(&config, &exe, &dir, relaunch).map_err(status)?;
+    HANDED_OFF.store(true, Ordering::Release);
+    Ok(())
+}
+
+/// Runs last as Box quits, after its windows closed: a staged release replaces this copy
+/// without relaunching. Nothing checks that it opens, so the README explains manual recovery.
+pub fn install_on_quit() {
+    if !HANDED_OFF.load(Ordering::Acquire) {
+        let _ = install(false);
+    }
+}
+
+/// When Box starts as Rune's update helper, swaps the bundles and exits before any interface.
+pub fn apply_if_asked() {
+    rune_update::macos::run_if_asked(|| None);
 }
 
 impl Updates {
     pub fn enabled() -> Option<Self> {
-        PINS.map(|_| Self::default())
+        PINS.map(|_| {
+            let mut updates = Self::default();
+            updates.notice = rollback_notice();
+            updates
+        })
     }
 
     pub fn download(&self) -> Option<&str> {
@@ -57,6 +109,29 @@ impl Updates {
             _ => None,
         }
     }
+
+    /// The release a restart installs, and whether a check or install keeps it waiting.
+    pub fn ready(&self) -> Option<(&str, bool)> {
+        Some((self.staged.as_deref()?, self.busy()))
+    }
+
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+}
+
+/// Reads what Rune's helper recorded after a requested restart produced no first frame.
+fn rollback_notice() -> Option<String> {
+    let (_, _, dir) = context().ok()?;
+    let failure = stage::recover(&dir, VERSION).ok()??;
+    (failure.kind == ApplyFailureKind::ReplacementCrashed && failure.version != VERSION).then(
+        || {
+            format!(
+                "Box couldn't start {}, so it reopened {VERSION}.",
+                failure.version
+            )
+        },
+    )
 }
 
 impl BoxApp {
@@ -65,7 +140,7 @@ impl BoxApp {
             MenuItem::new("Check for Updates…", |app: &mut Self, tx| {
                 app.check_updates(true, tx)
             })
-            .enabled(!matches!(updates.status, Status::Checking))
+            .enabled(!updates.busy())
         });
         check.into_iter().chain(self.view_menu())
     }
@@ -95,7 +170,7 @@ impl BoxApp {
         if std::thread::Builder::new()
             .name("box-update".into())
             .spawn(move || {
-                let status = check();
+                let status = check(manual);
                 handle.update(move |app, tx| app.checked(status, manual, tx));
             })
             .is_err()
@@ -111,12 +186,13 @@ impl BoxApp {
         if matches!(status, Status::Rejected) {
             eprintln!("Box rejected an update that failed verification.");
         }
+        let ready = matches!(status, Status::Ready(_));
         let alert = manual.then(|| match &status {
-            Status::Current => MessageDialog::info(format!(
-                "Box {} is the latest version.",
-                env!("CARGO_PKG_VERSION")
-            )),
-            Status::Ready(version) => MessageDialog::info(format!("Box {version} is ready.")),
+            Status::Current => MessageDialog::info(format!("Box {VERSION} is the latest version.")),
+            Status::Ready(version) => MessageDialog::info(format!("Box {version} is ready."))
+                .detail("Restart Box now to update, or keep working and update when you quit.")
+                .button(MessageButton::default_action("Restart"))
+                .button(MessageButton::cancel("Later")),
             Status::Download(version) => {
                 MessageDialog::warning(format!("Box couldn’t stage version {version}.")).detail(
                     format!("Choose Download Box {version} above the installed version."),
@@ -128,9 +204,53 @@ impl BoxApp {
         updates.finish(status, tx.clock());
         tx.request_poll();
         self.refresh_menu();
-        if let Some(alert) = alert {
-            alert.show();
+        // Later leaves the update staged for the rail and for quitting.
+        if let Some(alert) = alert
+            && alert.show() == Some(0)
+            && ready
+        {
+            self.restart(tx);
         }
+    }
+
+    /// Installs the staged release and relaunches. The session goes without a warning.
+    pub fn restart(&mut self, tx: &mut Tx) {
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        if !self.updates.as_mut().is_some_and(Updates::install) {
+            return;
+        }
+        tx.cancel_wake(CHECK);
+        self.refresh_menu();
+        // Gatekeeper can take a moment. Keep the window responsive while it checks the app.
+        if std::thread::Builder::new()
+            .name("box-update".into())
+            .spawn(move || {
+                let result = install(true);
+                handle.update(move |app, tx| app.installed(result, tx));
+            })
+            .is_err()
+        {
+            self.installed(Err(Status::Unavailable), tx);
+        }
+    }
+
+    fn installed(&mut self, result: Result<(), Status>, tx: &mut Tx) {
+        let Err(status) = result else {
+            // The window stays until the process ends and Rune's helper opens the new version.
+            rune::fast_exit_hide_after_last(true);
+            tx.quit();
+            return;
+        };
+        if let Some(updates) = &mut self.updates {
+            updates.finish(status, tx.clock());
+        }
+        tx.request_poll();
+        self.refresh_menu();
+        MessageDialog::error("Box couldn't install the update.")
+            .detail(format!("Box {VERSION} keeps running."))
+            .show();
     }
 
     pub fn download_installer(&mut self, tx: &mut Tx) {
@@ -170,6 +290,41 @@ mod tests {
         }
         window.frame(0.); // Drain the worker's request_poll.
         assert_eq!(window.wake_deadline(), Some(610.));
+    }
+
+    #[test]
+    fn the_ready_update_keeps_its_rail_slot_through_rechecks_and_the_drawer() {
+        let mut window = crate::app().headless_runtime((640., 400.), Env::default());
+        let mut updates = Updates::default();
+        updates.notice = Some("Box couldn't start 0.0.3, so it reopened 0.0.2.".into());
+        window.state.updates = Some(updates);
+        window.frame(0.);
+        let (x, _) = window.find("update-notice").unwrap();
+        assert!(x < 76.);
+
+        let label = "Box 0.0.4 is ready — Restart to update";
+        window.update(|app, tx| app.checked(Status::Ready("0.0.4".into()), false, tx));
+        window.frame(0.);
+        assert!(window.find("update-notice").is_none());
+        let (x, y) = window.find("base64").unwrap();
+        window.pointer_down(x, y);
+        window.pointer_up(x, y);
+        for _ in 0..2 {
+            window.frame(0.);
+            let restart = window.find_by_role("button", label).unwrap();
+            assert!(restart.rect[0] + restart.rect[2] <= 76. && !restart.disabled);
+            window.key(rune::KeyEvent {
+                key: rune::Key::Command('b'),
+                mods: rune::Mods::CMD,
+            });
+        }
+        window.update(|app, _| assert!(app.updates.as_mut().unwrap().start(false)));
+        window.frame(0.);
+        assert!(window.find_by_role("button", label).unwrap().disabled);
+        assert!(!window.state.menu().next().unwrap().is_enabled());
+        window.update(|app, tx| app.checked(Status::Unavailable, false, tx));
+        window.frame(0.);
+        assert!(!window.find_by_role("button", label).unwrap().disabled);
     }
 
     #[test]

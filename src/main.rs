@@ -313,7 +313,9 @@ fn app() -> App<BoxApp> {
         on_key: Some(BoxApp::shortcut),
         ..AppSpec::new(APP.0, (1000., 680.), BoxApp::default, view::window)
     };
+    // Closing the window only discards the session. Quitting is what installs a staged update.
     App::new(spec)
+        .keep_running()
         .titlebar(Titlebar::new(view::HEADER))
         .on_focus(|app, focused, tx| {
             if let Some(updates) = &mut app.updates {
@@ -325,10 +327,18 @@ fn app() -> App<BoxApp> {
 }
 
 fn main() {
+    // The helper starts while the old Box still runs, so it must not reach `single_instance`.
+    updates::apply_if_asked();
     let id = APP.1;
     rune::set_app_id(id);
     if !rune::single_instance(id) {
         return;
+    }
+    // Acceptance only: the version named here exits after Rune reported `main` to an update
+    // helper and before its first frame, so a restart into it must roll back.
+    #[cfg(feature = "acceptance")]
+    if std::env::var_os("BOX_EXIT_BEFORE_FRAME").is_some_and(|v| v == env!("CARGO_PKG_VERSION")) {
+        std::process::exit(1);
     }
     let mut app = app();
     let handle = app.handle();
@@ -340,6 +350,9 @@ fn main() {
         updates: updates::Updates::enabled(),
         ..BoxApp::default()
     };
+    if state.updates.is_some() {
+        rune::fast_exit(updates::install_on_quit);
+    }
     for item in state.menu() {
         app = app.menu_item(item);
     }

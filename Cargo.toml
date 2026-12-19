@@ -6,7 +6,8 @@ publish = false
 
 [features]
 distribution = []
-acceptance = []
+# Acceptance builds of Box Dev also read Rune's fault plans from `RUNE_UPDATE_FAULT_PLAN`.
+acceptance = ["rune-update/test-hooks"]
 
 [dependencies]
 rune-base64 = { git = "https://github.com/anomalyco/rune", rev = "76a20d06238f66ee9251c3a369fa5b54dc1e0a2e" }
