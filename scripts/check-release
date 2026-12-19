@@ -1,0 +1,60 @@
+#!/bin/bash
+# Checks the assets of one release in a folder, before or after publication: the checksums,
+# the signed update manifest, the notarized DMG and the identical stapled app in the DMG and ZIP.
+# Usage: scripts/check-release <folder>
+# Set APP (Box or Box Dev), VERSION, SEQUENCE, DOWNLOAD_URL (the release's download URL
+# without a trailing slash), APPLE_TEAM_ID, UPDATE_PUBLIC_KEY and VERIFY_MANIFEST (the path
+# of the verify-manifest example).
+set -Eeuo pipefail
+trap 'echo "Release check failed on line $LINENO" >&2' ERR
+
+scripts=$(cd "$(dirname "$0")" && pwd)
+cd "$1"
+dmg=Box-mac-arm64.dmg
+zip=Box-mac-arm64.zip
+work=$(mktemp -d)
+trap 'hdiutil detach -quiet "$work/dmg" 2>/dev/null || true; rm -rf "$work" || true' EXIT
+
+# macOS ships Bash 3.2, where a false [[ ... ]] does not trigger errexit.
+[ "$(awk '{ print $2 }' SHA256SUMS | paste -sd ' ' -)" = "$dmg $zip latest.json" ]
+shasum -a 256 -c SHA256SUMS
+
+# The manifest must name this release and its exact files, signed with the update key.
+target() { # <manifest target> <file>
+    echo "$1 $DOWNLOAD_URL/$2 $(stat -f %z "$2") $(shasum -a 256 "$2" | cut -d ' ' -f 1)"
+}
+{
+    echo "box desktop stable $SEQUENCE $VERSION 100 false"
+    target darwin-aarch64 "$zip"
+    target macos-arm64-dmg "$dmg"
+} >"$work/expected"
+"$VERIFY_MANIFEST" latest.json "$UPDATE_PUBLIC_KEY" >"$work/manifest"
+diff "$work/expected" "$work/manifest"
+
+# A Developer ID signature from the release team, with a secure timestamp, a stapled
+# notarization ticket and Gatekeeper approval.
+requirement="anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists"
+requirement+=" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+requirement+=" and certificate leaf[subject.OU] = \"$APPLE_TEAM_ID\""
+notarized() { # <path> <spctl assessment options>...
+    codesign --verify --strict --verbose=2 -R "=$requirement" "$1"
+    codesign --display --verbose=2 "$1" 2>&1 | grep '^Timestamp='
+    xcrun stapler validate "$1"
+    spctl --assess --verbose=2 "${@:2}" "$1" 2>&1 | grep '^source=Notarized Developer ID$'
+}
+notarized "$dmg" --type open --context context:primary-signature
+
+# The DMG holds the app and an Applications shortcut. The ZIP holds the same app alone.
+ditto -x -k "$zip" "$work/zip"
+hdiutil attach -quiet -nobrowse -noautoopen -readonly -mountpoint "$work/dmg" "$dmg"
+[ "$(cd "$work/zip" && echo *)" = "$APP.app" ]
+[ "$(cd "$work/dmg" && echo *)" = "Applications $APP.app" ]
+[ "$(readlink "$work/dmg/Applications")" = /Applications ]
+diff -r "$work/zip/$APP.app" "$work/dmg/$APP.app"
+codesign --verify --strict --verbose=2 "$work/dmg/$APP.app"
+
+app="$work/zip/$APP.app"
+"$scripts/check-bundle" "$app"
+[ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$VERSION" ]
+notarized "$app" --type execute
+echo "Release $VERSION of $APP passed its checks"

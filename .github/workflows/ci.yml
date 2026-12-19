@@ -18,5 +18,6 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked --release
+      - run: scripts/test-next-version
       - run: scripts/bundle
       - run: scripts/check-bundle

@@ -1,0 +1,332 @@
+name: Release
+
+# Builds, signs, notarizes and publishes one version from main. In creolabshq/box it releases
+# Box. In any other repository, such as the mutable creolabshq/box-release-test, it rehearses
+# the same steps with Box Dev and that repository's own keys. See docs/releasing.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Part of the last version to increase
+        type: choice
+        options: [patch, minor, major]
+      notes:
+        description: Release notes (Markdown)
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: macos-26
+    permissions:
+      contents: read
+    outputs:
+      app: ${{ steps.edition.outputs.app }}
+      version: ${{ steps.version.outputs.version }}
+      sequence: ${{ steps.version.outputs.sequence }}
+      digest: ${{ steps.archive.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Choose the version
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref | ltrimstr("refs/tags/")' |
+            scripts/next-version "$BUMP" | tee -a "$GITHUB_OUTPUT"
+      - name: Choose the edition
+        id: edition
+        run: |
+          if [ "$GITHUB_REPOSITORY" = creolabshq/box ]; then
+            printf 'edition=distribution\napp=Box\n'
+          else
+            printf 'edition=dev\napp=Box Dev\n'
+          fi | tee -a "$GITHUB_OUTPUT"
+      - name: Build the app
+        env:
+          APP: ${{ steps.edition.outputs.app }}
+          EDITION: ${{ steps.edition.outputs.edition }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # The bundle, About Box and the rail all take their version from Cargo.toml.
+          sed -i '' "s/^version = \".*\"$/version = \"$VERSION\"/" Cargo.toml
+          cargo update --workspace
+          [ "$(cargo pkgid | sed 's/.*[#@]//')" = "$VERSION" ]
+          scripts/bundle "$EDITION"
+          scripts/check-bundle "target/$APP.app"
+      - name: Build the release tools
+        run: |
+          # Sign with the Rune revision the app is built from. The verifier uses the same checks.
+          rev=$(grep -o 'anomalyco/rune?rev=[0-9a-f]*' Cargo.lock | sort -u | cut -d = -f 2)
+          cargo install --locked --git https://github.com/anomalyco/rune --rev "$rev" \
+            rune-update --no-default-features --features manifest-sign --bin rune-update-sign --root target/tools
+          cargo build --locked --release --example verify-manifest
+      - name: Archive the build
+        id: archive
+        env:
+          APP: ${{ steps.edition.outputs.app }}
+        run: |
+          # Artifacts drop file modes, so a tarball keeps the app and the tools runnable.
+          tar -czf build.tar.gz -C target "$APP.app" \
+            -C "$PWD/target/tools/bin" rune-update-sign \
+            -C "$PWD/target/aarch64-apple-darwin/release/examples" verify-manifest
+          echo "digest=$(shasum -a 256 build.tar.gz | cut -d ' ' -f 1)" | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build
+          path: build.tar.gz
+          if-no-files-found: error
+
+  sign:
+    needs: build
+    runs-on: macos-26
+    # The release environment needs the owner's approval and holds every signing secret.
+    environment: release
+    permissions: {}
+    outputs:
+      digest: ${{ steps.manifest.outputs.digest }}
+    env:
+      APP: ${{ needs.build.outputs.app }}
+      VERSION: ${{ needs.build.outputs.version }}
+      SEQUENCE: ${{ needs.build.outputs.sequence }}
+      DOWNLOAD_URL: https://github.com/${{ github.repository }}/releases/download/v${{ needs.build.outputs.version }}
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build
+      - name: Check the build
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          echo "$DIGEST  build.tar.gz" | shasum -a 256 -c -
+          tar -xzf build.tar.gz
+      - name: Import the Developer ID certificate
+        env:
+          CERTIFICATE: ${{ secrets.DEVELOPER_ID_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          password=$(uuidgen)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          certificate="$RUNNER_TEMP/certificate.p12"
+          trap 'rm -f "$certificate"' EXIT
+          (umask 077 && printf '%s' "$CERTIFICATE" | base64 --decode >"$certificate")
+          security import "$certificate" -k "$keychain" -f pkcs12 -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          # Keep the default keychains searchable. Runner keychain paths contain no spaces.
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          identity=$(security find-identity -v -p codesigning "$keychain" |
+            awk -v team="($APPLE_TEAM_ID)\"" '/"Developer ID Application: / && index($0, team) { print $2; exit }')
+          [ -n "$identity" ]
+          printf 'KEYCHAIN=%s\nIDENTITY=%s\n' "$keychain" "$identity" >>"$GITHUB_ENV"
+      - name: Sign, notarize and package the app
+        env:
+          NOTARY_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          key="$RUNNER_TEMP/notary.p8"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$NOTARY_KEY" >"$key")
+          notary() { xcrun notarytool "$@" --key "$key" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER"; }
+          notarize() { # <file>
+            notary submit "$1" --wait --timeout 1h --output-format json >"$RUNNER_TEMP/notary.json" || true
+            if [ "$(jq -r .status "$RUNNER_TEMP/notary.json")" != Accepted ]; then
+              cat "$RUNNER_TEMP/notary.json"
+              notary log "$(jq -r .id "$RUNNER_TEMP/notary.json")" || true
+              exit 1
+            fi
+          }
+          sign() { codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp "$@"; }
+
+          # Hardened Runtime and a secure timestamp, without entitlements.
+          sign --options runtime "$APP.app"
+          ditto -c -k --keepParent "$APP.app" "$RUNNER_TEMP/notarize.zip"
+          notarize "$RUNNER_TEMP/notarize.zip"
+          xcrun stapler staple "$APP.app"
+
+          # The update ZIP and the installer carry this exact stapled app.
+          mkdir dist installer
+          ditto -c -k --keepParent "$APP.app" dist/Box-mac-arm64.zip
+          ditto "$APP.app" "installer/$APP.app"
+          ln -s /Applications installer/Applications
+          # hdiutil sometimes reports a busy resource on hosted runners. Retry before giving up.
+          for attempt in 1 2 3; do
+            hdiutil create -ov -volname "$APP" -srcfolder installer -format UDZO dist/Box-mac-arm64.dmg && break
+            [ "$attempt" -lt 3 ]
+            sleep 10
+          done
+          sign dist/Box-mac-arm64.dmg
+          notarize dist/Box-mac-arm64.dmg
+          xcrun stapler staple dist/Box-mac-arm64.dmg
+      - name: Sign the update manifest
+        id: manifest
+        env:
+          UPDATE_SIGNING_SEED: ${{ secrets.UPDATE_SIGNING_SEED }}
+        run: |
+          ./rune-update-sign manifest --app box --artifact desktop --channel stable \
+            --version "$VERSION" --sequence "$SEQUENCE" \
+            --target "darwin-aarch64=dist/Box-mac-arm64.zip@$DOWNLOAD_URL/Box-mac-arm64.zip" \
+            --target "macos-arm64-dmg=dist/Box-mac-arm64.dmg@$DOWNLOAD_URL/Box-mac-arm64.dmg" \
+            --key-env UPDATE_SIGNING_SEED --out dist/latest.json
+          cd dist
+          shasum -a 256 Box-mac-arm64.dmg Box-mac-arm64.zip latest.json >SHA256SUMS
+          echo "digest=$(shasum -a 256 SHA256SUMS | cut -d ' ' -f 1)" | tee -a "$GITHUB_OUTPUT"
+      - name: Delete the keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/release.keychain-db" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: dist/
+          if-no-files-found: error
+          # Signed files that never reach a release must not stay downloadable from the run.
+          retention-days: 1
+
+  check:
+    needs: [build, sign]
+    strategy:
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    env:
+      APP: ${{ needs.build.outputs.app }}
+      VERSION: ${{ needs.build.outputs.version }}
+      SEQUENCE: ${{ needs.build.outputs.sequence }}
+      DOWNLOAD_URL: https://github.com/${{ github.repository }}/releases/download/v${{ needs.build.outputs.version }}
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build
+          path: build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - name: Check the signed release
+        env:
+          BUILD_DIGEST: ${{ needs.build.outputs.digest }}
+          SUMS_DIGEST: ${{ needs.sign.outputs.digest }}
+        run: |
+          echo "$BUILD_DIGEST  build/build.tar.gz" | shasum -a 256 -c -
+          echo "$SUMS_DIGEST  dist/SHA256SUMS" | shasum -a 256 -c -
+          tar -xzf build/build.tar.gz -C build verify-manifest
+          VERIFY_MANIFEST="$PWD/build/verify-manifest" scripts/check-release dist
+
+  publish:
+    needs: [build, sign, check]
+    runs-on: macos-26
+    permissions:
+      contents: write
+    env:
+      APP: ${{ needs.build.outputs.app }}
+      VERSION: ${{ needs.build.outputs.version }}
+      SEQUENCE: ${{ needs.build.outputs.sequence }}
+      TAG: v${{ needs.build.outputs.version }}
+      DOWNLOAD_URL: https://github.com/${{ github.repository }}/releases/download/v${{ needs.build.outputs.version }}
+      LATEST_URL: https://github.com/${{ github.repository }}/releases/latest/download
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build
+          path: build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - name: Check the signed files
+        env:
+          BUILD_DIGEST: ${{ needs.build.outputs.digest }}
+          SUMS_DIGEST: ${{ needs.sign.outputs.digest }}
+        run: |
+          echo "$BUILD_DIGEST  build/build.tar.gz" | shasum -a 256 -c -
+          echo "$SUMS_DIGEST  dist/SHA256SUMS" | shasum -a 256 -c -
+          (cd dist && shasum -a 256 -c SHA256SUMS)
+          tar -xzf build/build.tar.gz -C build verify-manifest
+      - name: Upload a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          # Stop on an existing tag or release of this version, including a draft from a failed run.
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref')
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -qx "refs/tags/$TAG" <<<"$tags" || grep -qx "$TAG" <<<"$releases"; then
+            echo "::error::$TAG already exists. Delete a leftover draft or release a higher version."
+            exit 1
+          fi
+          printf '%s\n' "$NOTES" >"$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "$APP $VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            dist/Box-mac-arm64.dmg dist/Box-mac-arm64.zip dist/latest.json dist/SHA256SUMS
+      - name: Check the uploaded assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # GitHub reports each asset's state, size and SHA-256. All four must match the signed files.
+          id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.draft and .tag_name == \"$TAG\") | .id")
+          gh api "repos/$GITHUB_REPOSITORY/releases/$id/assets" --jq '.[] | "\(.name) \(.state) \(.size) \(.digest)"' |
+            sort >"$RUNNER_TEMP/uploaded"
+          for file in Box-mac-arm64.dmg Box-mac-arm64.zip SHA256SUMS latest.json; do
+            echo "$file uploaded $(stat -f %z "dist/$file") sha256:$(shasum -a 256 "dist/$file" | cut -d ' ' -f 1)"
+          done | sort >"$RUNNER_TEMP/signed"
+          diff "$RUNNER_TEMP/signed" "$RUNNER_TEMP/uploaded"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # The previous latest release stays latest until the published downloads pass their checks.
+        run: gh release edit "$TAG" --draft=false --latest=false
+      - name: Check the published downloads
+        run: |
+          mkdir published
+          for file in Box-mac-arm64.dmg Box-mac-arm64.zip SHA256SUMS latest.json; do
+            curl -fsSL --retry 5 --retry-all-errors -o "published/$file" "$DOWNLOAD_URL/$file"
+          done
+          VERIFY_MANIFEST="$PWD/build/verify-manifest" scripts/check-release published
+      - name: Mark the release latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release edit "$TAG" --latest
+          # The installer and manifest links that never change must now lead to this release.
+          for file in Box-mac-arm64.dmg latest.json; do
+            for attempt in 1 2 3 4 5 6; do
+              location=$(curl -sS -o /dev/null -w '%{redirect_url}' "$LATEST_URL/$file" || true)
+              [ "$location" = "$DOWNLOAD_URL/$file" ] && continue 2
+              sleep 10
+            done
+            echo "::error::The latest $file link leads to $location after attempt $attempt."
+            exit 1
+          done
