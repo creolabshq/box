@@ -96,34 +96,32 @@ fn copy_waits_for_the_clipboard_and_restarts_feedback_on_each_success() {
 }
 
 #[test]
-fn clear_prevents_control_y_from_restoring_deleted_text() {
+fn clear_prevents_yank_from_restoring_deleted_text() {
     use rune::edit::{EditCmd, KeyCommands};
     let mut app = open_tool();
+    // macOS can send yank: from Control-Y or a custom key binding.
+    let selector = |app: &mut Runtime<BoxApp>, command| {
+        app.core_mut().queue_edit_commands(KeyCommands {
+            cmds: vec![command],
+            from_selector: true,
+        });
+        app.frame(0.);
+    };
     app.paste("private");
     app.frame(0.);
-    app.core_mut().queue_edit_commands(KeyCommands {
-        cmds: vec![EditCmd::DeleteWordBackward],
-        from_selector: true,
-    });
-    app.frame(0.);
+    selector(&mut app, EditCmd::DeleteWordBackward);
     assert!(app.state.input.text.is_empty());
     click(&mut app, "clear");
-
-    // macOS supplies a yank: selector along with the Control-Y keystroke.
-    let (core, mut driver) = app.split_mut();
-    core.route_key_with_commands(
-        &mut driver,
-        &KeyEvent {
-            key: Key::Text("y".into()),
-            mods: Mods::CTRL,
-        },
-        false,
-        &KeyCommands {
-            cmds: vec![EditCmd::Yank],
-            from_selector: true,
-        },
-        &mut Tx::default(),
-    );
+    selector(&mut app, EditCmd::Yank);
+    assert!(app.state.input.text.is_empty());
+    app.paste("new");
+    app.frame(0.);
+    command(&mut app, Key::Command('a'));
+    selector(&mut app, EditCmd::Yank);
+    assert_eq!(app.state.input.text, "new");
+    assert_eq!(app.state.input.selected(), "new");
+    assert_eq!(app.state.input.history_len(), (1, 0));
+    command(&mut app, Key::Command('z'));
     assert!(app.state.input.text.is_empty());
 }
 

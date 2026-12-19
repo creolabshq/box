@@ -7,8 +7,8 @@ mod view;
 
 use conversion::OutOfMemory;
 use rune::{
-    App, AppSpec, Chord, ChordKey, ChordMod, ClipboardContent, KeyEvent, Latest, LiveRegion,
-    TextEdit, Titlebar, Tx, WakeKey,
+    App, AppSpec, Chord, ChordKey, ChordMod, ClipboardContent, InputCause, KeyEvent, Latest,
+    LiveRegion, TextEdit, Titlebar, Tx, WakeKey,
 };
 use rune_objc::{NSString, app_kit::NSPasteboard};
 
@@ -27,7 +27,6 @@ enum Page {
 
 const COPY_TIMER: WakeKey = WakeKey::new(1);
 const COPY_RESULT: Chord = Chord::new(ChordKey::Enter).with(ChordMod::Primary);
-const YANK: Chord = Chord::new(ChordKey::Char('y')).with(ChordMod::Ctrl);
 
 #[derive(Default)]
 enum Feedback {
@@ -45,6 +44,7 @@ enum Feedback {
 struct BoxApp {
     page: Page,
     input: TextEdit,
+    clipboard_revision: Option<u64>,
     result: TextEdit,
     work: Latest<Result<String, OutOfMemory>>,
     revision: u64,
@@ -75,17 +75,31 @@ impl BoxApp {
             && raw.strip_prefix('\u{feff}') == Some(text)
         {
             self.input.insert(&raw);
-            return true;
-        }
-        // Rune's default paste changes CRLF to LF. Insert as one undoable edit.
-        if content.has_plain() && text.contains("\r\n") {
+        } else if !content.has_plain() {
+            return false;
+        } else if text.contains("\r\n") {
+            // Rune's default paste changes CRLF to LF. Insert as one undoable edit.
             self.input.insert(text);
-            return true;
+        } else {
+            self.input.paste(text);
         }
-        false
+        self.clipboard_revision = Some(self.input.content_revision());
+        true
     }
 
     fn edited(&mut self, tx: &mut Tx) {
+        // Rune reports macOS yank as Paste, but skips the clipboard hook.
+        // Remove that edit from history so it can't restore text from before Clear.
+        let clipboard = self.clipboard_revision.take();
+        if tx.input_cause() == Some(InputCause::Paste)
+            && clipboard != Some(self.input.content_revision())
+        {
+            let mut before = self.input.clone();
+            before.undo();
+            self.input.amend_text(std::mem::take(&mut before.text));
+            self.input.set_selection(before.anchor, before.focus);
+            return;
+        }
         self.work.cancel();
         self.result = TextEdit::default();
         self.revision += 1;

@@ -24,8 +24,9 @@ text in either field and press ⌘C. **Clear** discards the session and its
 undo history. It leaves the clipboard unchanged.
 
 Rune keeps the last word or line deleted with shortcuts such as ⌥⌫ or ⌃K
-in a separate buffer in memory. Box disables ⌃Y in the input because Clear
-cannot erase that buffer. Quit Box Dev to discard it.
+in a separate buffer in memory. Clear cannot erase that buffer, so Box
+blocks the macOS command that restores its contents (⌃Y). Quit Box Dev
+to discard the buffer.
 
 ## Check the build
 
