@@ -16,4 +16,5 @@ rune-objc = { git = "https://github.com/anomalyco/rune", rev = "76a20d06238f66ee
 git = "https://github.com/anomalyco/rune"
 rev = "76a20d06238f66ee9251c3a369fa5b54dc1e0a2e"
 default-features = false
-features = ["accessibility", "icons", "json", "macos-standard-menus", "metal-backend", "png", "text-edit", "woff2"]
+# AAT shapes joined Apple emoji. Metal needs layer-effects to dim a whole disabled control.
+features = ["aat", "accessibility", "icons", "json", "layer-effects", "macos-standard-menus", "metal-backend", "png", "text-edit", "woff2"]
