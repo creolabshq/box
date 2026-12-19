@@ -6,8 +6,9 @@
   ← / → or #variant-a, #variant-b, #variant-c. Astryx tokens come from
   meta/astryx@6319853 (packages/native/apple/.../Generated/*Theme.swift).
   Base64 follows the decision in creolabshq/box#5.
-  Selected in review: variant A, theme Neutral with Astryx's own values (no changes in the
-  Checks panel), macOS appearance with a View menu override. The page opens on it.
+  Selected in review: variant D (double drawer, after a Jawabin reference), theme Neutral with
+  Astryx's own values (no changes in the Checks panel), macOS appearance with a View menu
+  override. It replaced variant A. The page opens on it.
   Stone was rejected: its error colour sits too close to its focus border.
 -->
 <html lang="en">
@@ -198,6 +199,26 @@ kbd{font:inherit;font-size:12px;opacity:.7;white-space:nowrap}
   .swap .ic{transform:rotate(90deg)}
 }
 
+/* Variant D: double drawer. Icon rail (Home, Tools), a Tools drawer with its entries, then the tool. */
+.frame.v-d{--dw:248px;grid-template-columns:76px var(--dw) minmax(0,1fr)}
+.frame.v-d.sb-off,.frame.v-d[data-view=home]{--dw:0px}
+.frame.v-d.sb-off>.sb,.frame.v-d[data-view=home]>.sb{visibility:hidden}
+.frame.v-d .hd{padding-left:12px}
+.v-d>.sb{border-left:1px solid var(--line)}
+.dh{height:52px;flex:none;display:flex;align-items:center;padding:0 8px;font-weight:600}
+.rail{display:flex;flex-direction:column;align-items:center;gap:6px;padding:56px 0 14px;background:var(--body);z-index:11;user-select:none}
+.logo{width:36px;height:36px;border-radius:var(--r-el);background:var(--ac);color:var(--onac);display:grid;place-items:center;margin-bottom:10px}
+.logo .ic{width:20px;height:20px}
+.rbtn{width:44px;height:40px;display:grid;place-items:center;border:0;border-radius:var(--r-el);background:transparent;color:var(--tx2);transition:background-color 130ms var(--ease)}
+.rbtn .ic{width:18px;height:18px}
+.rbtn:hover{background:var(--hov)}
+.rbtn[aria-current=page]{background:var(--sel);color:var(--sel-tx)}
+.rfoot{margin-top:auto;font-size:12px;line-height:20px;color:var(--tx2)}
+@container win (max-width:639px){
+  .frame.v-d{--dw:0px}
+  .frame.v-d>.sb{left:76px}
+}
+
 /* ---------- Prototype chrome. Not part of the design under review. ---------- */
 #bar{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:100;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px;width:max-content;max-width:calc(100% - 24px);padding:6px;border-radius:16px;background:var(--bar);color:var(--barx);font:13px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.35),0 0 0 1px rgba(255,255,255,.08);color-scheme:dark}
 #bar .g,#panel .pg{display:flex;align-items:center;gap:2px;padding:2px;border-radius:11px;background:var(--bar2)}
@@ -261,12 +282,13 @@ const THEMES = {Neutral:{"l":{"ac":"#1b1b1b","acm":"rgba(0,0,0,0.055)","body":"#
 const SYS = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
 const MONO = "ui-monospace, 'SF Mono', Menlo, Monaco, Consolas, monospace";
 const VARS = [
-  {k:'a', n:'Source list', d:'Selected · sidebar rows, actions in the header'},
+  {k:'a', n:'Source list', d:'Replaced by D · sidebar rows, actions in the header'},
   {k:'b', n:'Composer', d:'Tool palette, input docked at the bottom'},
   {k:'c', n:'Split panes', d:'Icon rail, input and result side by side'},
+  {k:'d', n:'Double drawer', d:'Selected · icon rail, Tools drawer with Base64'},
 ];
 const DEV = {sel:'astryx', border:'astryx', ring:'astryx', font:'theme'};
-const R = {v:'a', theme:'Neutral', appear:'system', dev:{...DEV}};
+const R = {v:'d', theme:'Neutral', appear:'system', dev:{...DEV}};
 
 // Lucide icons (ISC), the set Astryx Neutral ships.
 const IC = {
@@ -281,6 +303,7 @@ const IC = {
   arrow:'<path d="m9 18 6-6-6-6"/>',
   cmd:'<path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/>',
   enter:'<polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>',
+  wrench:'<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
   box:'<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
 };
 const ic = (n, c = 'ic') => `<svg class="${c}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n]}</svg>`;
@@ -370,6 +393,23 @@ const ACTS = [
   {id:'home', t:'Go to Home', s:'Box', k:'home start'},
 ];
 
+const actsA = () => `<div class="acts" data-tool-only>
+      <div class="seg" role="radiogroup" aria-label="Direction"><button role="radio" data-dir="enc" title="Encode (⌘E)">Encode</button><button role="radio" data-dir="dec" title="Decode (⌘D)">Decode</button></div>
+      <button class="btn ghost" data-act="clear" aria-label="Clear" title="Clear">${ic('x')}<span class="bt">Clear</span></button>
+      <button class="btn pri" data-act="copy" aria-label="Copy result" title="Copy result (⌘↩)">${ic('copy')}<span class="bt" data-copy-lbl data-d="Copy result">Copy result</span></button>
+    </div>`;
+const homeA = () => `<div class="view" data-view="home"><div class="homeA">
+    <div class="mark">${ic('box')}</div>
+    <h2>Box</h2><p class="muted">Everyday tools, one click away.</p>
+    <div class="sec2">Tools</div>
+    <button class="trow" data-go="tool" data-autofocus><span class="tico">${ic('binary')}</span><span class="tx"><b>Base64 encode/decode</b><small>Convert text to Base64 and back</small></span><i class="dot" aria-hidden="true"></i>${ic('arrow')}</button>
+    <div class="sec2">Shortcuts</div>${keys()}
+  </div></div>`;
+const colA = p => `<div class="view" data-view="tool"><div class="col">
+    <div class="fld"><div class="lbl"><label for="${p}-in" data-in-lbl></label></div><div class="box" data-in-box>${TA(p, 'in')}</div><div class="err" id="${p}-err" data-err></div></div>
+    <div class="fld"><div class="lbl"><label for="${p}-out" data-out-lbl></label></div><div class="box ro">${TA(p, 'out')}</div></div>
+  </div></div>`;
+
 const tplA = p => `<div class="frame v-a">
 <aside class="sb" aria-label="Sidebar">
   <div class="sb-top"><span class="brand">Box</span></div>
@@ -382,24 +422,30 @@ const tplA = p => `<div class="frame v-a">
 </aside>
 <div class="scrim" data-act="sb"></div>
 <section class="main">
-  <header class="hd">${toggle()}<h1 class="ttl" data-ttl></h1><span class="sp"></span>
-    <div class="acts" data-tool-only>
-      <div class="seg" role="radiogroup" aria-label="Direction"><button role="radio" data-dir="enc" title="Encode (⌘E)">Encode</button><button role="radio" data-dir="dec" title="Decode (⌘D)">Decode</button></div>
-      <button class="btn ghost" data-act="clear" aria-label="Clear" title="Clear">${ic('x')}<span class="bt">Clear</span></button>
-      <button class="btn pri" data-act="copy" aria-label="Copy result" title="Copy result (⌘↩)">${ic('copy')}<span class="bt" data-copy-lbl data-d="Copy result">Copy result</span></button>
-    </div>
-  </header>
-  <div class="view" data-view="home"><div class="homeA">
-    <div class="mark">${ic('box')}</div>
-    <h2>Box</h2><p class="muted">Everyday tools, one click away.</p>
-    <div class="sec2">Tools</div>
-    <button class="trow" data-go="tool" data-autofocus><span class="tico">${ic('binary')}</span><span class="tx"><b>Base64 encode/decode</b><small>Convert text to Base64 and back</small></span><i class="dot" aria-hidden="true"></i>${ic('arrow')}</button>
-    <div class="sec2">Shortcuts</div>${keys()}
-  </div></div>
-  <div class="view" data-view="tool"><div class="col">
-    <div class="fld"><div class="lbl"><label for="${p}-in" data-in-lbl></label></div><div class="box" data-in-box>${TA(p, 'in')}</div><div class="err" id="${p}-err" data-err></div></div>
-    <div class="fld"><div class="lbl"><label for="${p}-out" data-out-lbl></label></div><div class="box ro">${TA(p, 'out')}</div></div>
-  </div></div>
+  <header class="hd">${toggle()}<h1 class="ttl" data-ttl></h1><span class="sp"></span>${actsA()}</header>
+  ${homeA()}
+  ${colA(p)}
+</section></div>`;
+
+// With one tool, Tools opens Base64 directly. Home hides the drawer.
+const tplD = p => `<div class="frame v-d">
+<nav class="rail" aria-label="Main">
+  <span class="logo" aria-hidden="true">${ic('box')}</span>
+  <button class="rbtn" data-go="home" aria-label="Home" title="Home">${ic('home')}</button>
+  <button class="rbtn" data-go="tool" aria-label="Tools" title="Tools">${ic('wrench')}</button>
+  <span class="rfoot" title="Version 1.0.0">1.0.0</span>
+</nav>
+<aside class="sb" aria-label="Tools">
+  <div class="dh">Tools</div>
+  <nav class="nav" aria-label="Tools">
+    <button class="row" data-go="tool">${ic('binary')}<span>Base64</span><i class="dot" aria-hidden="true"></i></button>
+  </nav>
+</aside>
+<div class="scrim" data-act="sb"></div>
+<section class="main">
+  <header class="hd"><span data-tool-only>${toggle('Toggle the Tools drawer')}</span><h1 class="ttl" data-ttl></h1><span class="sp"></span>${actsA()}</header>
+  ${homeA()}
+  ${colA(p)}
 </section></div>`;
 
 const tplB = p => `<div class="frame v-b">
@@ -482,7 +528,7 @@ class App {
     this.build();
   }
   build(){
-    this.el.innerHTML = `<div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>${({a:tplA, b:tplB, c:tplC})[R.v](this.p)}<div class="sr" aria-live="polite" data-live></div>`;
+    this.el.innerHTML = `<div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>${({a:tplA, b:tplB, c:tplC, d:tplD})[R.v](this.p)}<div class="sr" aria-live="polite" data-live></div>`;
     this.frame = this.el.querySelector('.frame');
     this.$in = this.el.querySelector('[data-in]'); this.$out = this.el.querySelector('[data-out]');
     this.palIdx = 0;
@@ -491,8 +537,9 @@ class App {
   }
   sync(){
     const st = this.st, enc = st.dir === 'enc', shown = !!(st.err && st.errShown), $$ = s => this.el.querySelectorAll(s);
+    this.frame.dataset.view = st.view;
     $$('[data-view]').forEach(v => v.hidden = v.dataset.view !== st.view);
-    $$('.row[data-go]').forEach(r => r.dataset.go === st.view ? r.setAttribute('aria-current', 'page') : r.removeAttribute('aria-current'));
+    $$('nav [data-go]').forEach(r => r.dataset.go === st.view ? r.setAttribute('aria-current', 'page') : r.removeAttribute('aria-current'));
     $$('[data-ttl]').forEach(t => t.textContent = st.view === 'home' ? 'Home' : 'Base64');
     $$('[data-tool-only]').forEach(x => x.hidden = st.view !== 'tool');
     $$('[data-dir]').forEach(b => { const on = b.dataset.dir === st.dir; b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1 });
@@ -622,10 +669,10 @@ class App {
     if(t.matches?.('[data-dir]') && /^Arrow/.test(k)){
       e.preventDefault(); this.setDir(st.dir === 'enc' ? 'dec' : 'enc');
       this.el.querySelector('[data-dir][aria-checked=true]').focus();
-    } else if(t.matches?.('.sb .row') && (k === 'ArrowDown' || k === 'ArrowUp')){
+    } else if(t.matches?.('nav [data-go]') && (k === 'ArrowDown' || k === 'ArrowUp')){
       // Source-list behaviour: arrows move the selection without leaving the sidebar.
       e.preventDefault();
-      const rows = [...this.el.querySelectorAll('.sb .row')], n = rows[(rows.indexOf(t) + (k === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length];
+      const rows = [...t.closest('nav').querySelectorAll('[data-go]')], n = rows[(rows.indexOf(t) + (k === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length];
       n.focus(); this.go(n.dataset.go, {focus:false});
     }
   }
@@ -695,12 +742,12 @@ document.addEventListener('keydown', e => {
 });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => R.appear === 'system' && mount());
 new MutationObserver(() => R.appear === 'system' && mount()).observe(document.documentElement, {attributes:true, attributeFilter:['data-theme']});
-addEventListener('hashchange', () => { const m = location.hash.match(/^#variant-([abc])$/); if(m && m[1] !== R.v) setV(m[1]) });
+addEventListener('hashchange', () => { const m = location.hash.match(/^#variant-([a-d])$/); if(m && m[1] !== R.v) setV(m[1]) });
 
 const start = d => {
   if(d?.R){ Object.assign(R, d.R); R.dev = {...DEV, ...d.R.dev} }
   if(!THEMES[R.theme]) R.theme = 'Neutral';
-  const m = location.hash.match(/^#variant-([abc])$/); if(m) R.v = m[1];
+  const m = location.hash.match(/^#variant-([a-d])$/); if(m) R.v = m[1];
   mount(); renderBar();
 };
 const hot = window.claude?.hot;
