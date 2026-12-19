@@ -12,9 +12,11 @@ use rune_update::{
     transport::Transport,
 };
 use std::{
-    fs,
+    fs::{self, TryLockError},
     path::Path,
     sync::{Arc, OnceLock},
+    thread,
+    time::Duration,
 };
 
 // Check the installed bundle before fetching. Give Rune the verified offer without a second fetch.
@@ -40,10 +42,21 @@ impl Feed for VerifiedFeed {
 fn lock(dir: &Path) -> Result<fs::File, UpdateError> {
     receipt::ensure_private_dir(dir).map_err(UpdateError::io)?;
     let workspace = fs::File::open(dir).map_err(|e| UpdateError::io(e.to_string()))?;
-    workspace
-        .try_lock()
-        .map_err(|e| UpdateError::io(e.to_string()))?;
-    Ok(workspace)
+    // A process that another thread is starting shares an earlier lock until it execs.
+    let mut retries = 10;
+    loop {
+        match workspace.try_lock() {
+            Err(TryLockError::WouldBlock) if retries > 0 => {
+                retries -= 1;
+                thread::sleep(Duration::from_millis(20));
+            }
+            locked => {
+                return locked
+                    .map(|()| workspace)
+                    .map_err(|e| UpdateError::io(e.to_string()));
+            }
+        }
+    }
 }
 
 fn store(dir: &Path) -> FileUpdateStore {
