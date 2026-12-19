@@ -81,7 +81,7 @@ impl Neutral {
 pub fn explain(error: Error) -> &'static str {
     match error {
         Error::InvalidCharacter => {
-            "This is not standard Base64. Use only A–Z, a–z, 0–9, + and /. URL-safe - and _ are not supported."
+            "This is not standard Base64. Use only A–Z, a–z, 0–9, + and /. Box ignores spaces, tabs and line breaks, but not other space characters or URL-safe - and _."
         }
         Error::InvalidLength => {
             "The Base64 has the wrong length. Characters are missing or there are too many."
@@ -99,7 +99,7 @@ pub fn explain(error: Error) -> &'static str {
 
 fn shown_error(app: &BoxApp) -> Option<Error> {
     match app.feedback {
-        Feedback::Failed(error) => Some(error),
+        Feedback::Failed { error, .. } => Some(error),
         _ => None,
     }
 }
@@ -297,7 +297,7 @@ fn home(app: &BoxApp, c: &Neutral) -> El {
         };
         tool = tool
             .description_static(status)
-            .child(el().key("status").size(6., 6.).radius(3.).fill(color));
+            .child(el().size(6., 6.).radius(3.).fill(color));
     }
     let section = |name| text(name).font(SMALL).color(c.secondary).pt(14.).pb(2.);
     let shortcut = |keys, action| {

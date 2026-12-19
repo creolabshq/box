@@ -100,6 +100,29 @@ fn direction_change_keeps_the_input_and_converts_it_again() {
 }
 
 #[test]
+fn direction_change_shows_an_error_at_once() {
+    let mut app = open_tool();
+    press(&mut app, Key::Text("Zh==".into()));
+    settle(&mut app);
+    assert_eq!(app.state.result.text, "Wmg9PQ==");
+
+    command(&mut app, Key::Command('d'));
+    settle(&mut app);
+    assert!(app.find("error").is_some());
+    assert_eq!(
+        app.take_announcements(),
+        [(
+            view::explain(Error::UnusedBits).into(),
+            LiveRegion::Assertive
+        )]
+    );
+    command(&mut app, Key::Command('e'));
+    assert!(app.find("error").is_none());
+    settle(&mut app);
+    assert_eq!(app.state.result.text, "Wmg9PQ==");
+}
+
+#[test]
 fn errors_wait_for_a_typing_pause_but_not_for_a_paste() {
     let mut app = open_tool();
     command(&mut app, Key::Command('d'));
@@ -153,13 +176,15 @@ fn errors_wait_for_a_typing_pause_but_not_for_a_paste() {
 fn home_keeps_the_session_and_shows_its_status() {
     let mut app = open_tool();
     command(&mut app, Key::Command('d'));
-    app.paste("Zg");
+    press(&mut app, Key::Text("Zg".into()));
     settle(&mut app);
     press(&mut app, Key::Left);
     let caret = (app.state.input.anchor, app.state.input.focus);
-    app.take_announcements();
 
+    // The error appears during the visit, and VoiceOver hears it on return.
     click(&mut app, "home");
+    app.frame(1.);
+    assert!(app.take_announcements().is_empty());
     assert_eq!(
         spoken(&app, "base64").1.as_deref(),
         Some("Contains input with an error")
@@ -170,6 +195,13 @@ fn home_keeps_the_session_and_shows_its_status() {
     assert_eq!(app.state.direction, Direction::Decode);
     assert!(app.state.input.focused);
     assert!(app.find("error").is_some());
+    let padding = view::explain(Error::InvalidPadding);
+    assert_eq!(
+        app.take_announcements(),
+        [(padding.into(), LiveRegion::Assertive)]
+    );
+    click(&mut app, "home");
+    click(&mut app, "base64");
     assert!(app.take_announcements().is_empty());
 
     press(&mut app, Key::End);

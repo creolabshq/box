@@ -57,6 +57,7 @@ fn decode(text: &str) -> Result<String, Error> {
         DecodeError::InvalidByte(..) | DecodeError::InvalidPadding => Error::InvalidPadding,
         DecodeError::InvalidLength(_) => Error::InvalidLength,
         DecodeError::InvalidLastSymbol(..) => Error::UnusedBits,
+        // decode sizes its own output, so it never reports a slice that is too small.
         DecodeError::OutputSliceTooSmall | DecodeError::OutOfMemory => Error::OutOfMemory,
     })?;
     // Strict UTF-8 keeps a leading U+FEFF as text.

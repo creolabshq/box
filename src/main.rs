@@ -44,7 +44,10 @@ enum Feedback {
     WorkerUnavailable,
     /// The conversion failed while the user may still be typing.
     Pending(Error),
-    Failed(Error),
+    Failed {
+        error: Error,
+        announced: bool,
+    },
 }
 
 #[derive(Default)]
@@ -71,6 +74,7 @@ impl BoxApp {
         self.page = Page::Base64;
         tx.instant();
         tx.focus("input", false);
+        self.announce_error(tx);
     }
 
     fn reset_session(&mut self, tx: &mut Tx) {
@@ -160,17 +164,29 @@ impl BoxApp {
         }
     }
 
-    /// Shows a conversion error once typing pauses. VoiceOver hears it only on the tool,
-    /// and the editor's description exposes it on return from Home.
+    /// Shows a conversion error once typing pauses.
     fn fail(&mut self, error: Error, now: f64, tx: &mut Tx) {
         if now < self.errors_from {
             self.feedback = Feedback::Pending(error);
             tx.wake_at_key(ERROR_TIMER, self.errors_from);
             return;
         }
-        self.feedback = Feedback::Failed(error);
-        if self.page == Page::Base64 {
-            tx.announce(view::explain(error), LiveRegion::Assertive);
+        self.feedback = Feedback::Failed {
+            error,
+            announced: false,
+        };
+        self.announce_error(tx);
+    }
+
+    /// VoiceOver hears each error once, on the tool: an error that appears while Home
+    /// shows waits for the return.
+    fn announce_error(&mut self, tx: &mut Tx) {
+        if self.page == Page::Base64
+            && let Feedback::Failed { error, announced } = &mut self.feedback
+            && !*announced
+        {
+            *announced = true;
+            tx.announce(view::explain(*error), LiveRegion::Assertive);
         }
     }
 
