@@ -16,3 +16,8 @@ git = "https://github.com/anomalyco/rune"
 rev = "76a20d06238f66ee9251c3a369fa5b54dc1e0a2e"
 default-features = false
 features = ["accessibility", "embedded-sans", "icons", "macos-standard-menus", "metal-backend", "png", "text-edit"]
+
+# The release workflow verifies the signed update manifest with Rune's own checks.
+[dev-dependencies]
+rune-json = { git = "https://github.com/anomalyco/rune", rev = "76a20d06238f66ee9251c3a369fa5b54dc1e0a2e" }
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "76a20d06238f66ee9251c3a369fa5b54dc1e0a2e", default-features = false, features = ["ed25519"] }

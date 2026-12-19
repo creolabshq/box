@@ -1,10 +1,26 @@
 # Box
 
-Box Dev encodes text as standard Base64 on an Apple Silicon Mac running
-macOS 15 or later. Conversion stays on the Mac. Box Dev saves no conversion
-history and makes no update requests.
+Box encodes text as standard Base64 on an Apple Silicon Mac running
+macOS 15 or later. Conversion stays on the Mac. Box saves no conversion
+history.
+
+## Install Box
+
+**[Download for Mac](https://github.com/creolabshq/box/releases/latest/download/Box-mac-arm64.dmg)**
+
+1. Open the downloaded `Box-mac-arm64.dmg`.
+2. Drag **Box** onto **Applications**.
+3. Open Box from Applications. macOS asks you to confirm that you want to
+   open an app downloaded from the internet. Click **Open**.
+
+Box opens on Home. It needs no account, no extra permissions and no other
+software. **Box › About Box** and the bottom of the left rail show the
+installed version. You can also open Box directly from the disk image.
 
 ## Build and open Box Dev
+
+Box Dev is the edition you build from source. It runs beside Box under its
+own identity and makes no update requests.
 
 Install the Xcode Command Line Tools and [rustup](https://rustup.rs/).
 From the repository root, run
@@ -58,3 +74,8 @@ result and explain how to copy a selection with ⌘C.
 sandbox-exec -p '(version 1) (allow default) (deny network*) (deny mach-lookup (global-name "com.apple.pasteboard.1"))' \
   "target/Box Dev.app/Contents/MacOS/Box Dev"
 ```
+
+## Release Box
+
+The release owner publishes Box with the Release workflow. See
+[Release Box](docs/releasing.md).

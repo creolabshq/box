@@ -1,0 +1,27 @@
+#!/bin/bash
+# Checks how scripts/next-version derives a release from earlier tags.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+failures=0
+expect() { # <bump> <earlier tags, one per line> <expected output, or "rejected">
+    local actual
+    actual=$(printf '%s\n' "$2" | ./next-version "$1" 2>/dev/null | paste -sd ' ' -) || actual=rejected
+    if [ "$actual" != "$3" ]; then
+        printf 'FAIL: %s after [%s]\n  expected: %s\n  actual:   %s\n' "$1" "$2" "$3" "$actual" >&2
+        failures=$((failures + 1))
+    fi
+}
+
+expect patch '' 'version=0.0.1 sequence=1'
+expect minor '' 'version=0.1.0 sequence=1000'
+expect patch $'v0.9.0\nv0.10.0\nv0.2.5' 'version=0.10.1 sequence=10001'
+expect minor 'v1.2.3' 'version=1.3.0 sequence=1003000'
+expect major 'v1.2.3' 'version=2.0.0 sequence=2000000'
+expect patch $'v0.1.0\nv0.9.0-beta\nv01.0.0\n1.0.0\nlatest' 'version=0.1.1 sequence=1001'
+expect patch 'v0.0.999' rejected
+expect minor 'v0.999.4' rejected
+expect huge 'v0.1.0' rejected
+
+[ "$failures" -eq 0 ]
+echo "next-version: all checks passed"

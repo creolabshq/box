@@ -1,0 +1,38 @@
+#!/bin/bash
+# Prints the next release version and its update sequence as lines for $GITHUB_OUTPUT.
+# Usage: <tag names, one per line> | scripts/next-version patch|minor|major
+# Only vMAJOR.MINOR.PATCH tags count, and the highest one is the last release.
+set -euo pipefail
+
+bump=${1:-}
+case $bump in
+    patch | minor | major) ;;
+    *)
+        echo "Usage: <tags> | $0 patch|minor|major" >&2
+        exit 2
+        ;;
+esac
+
+release='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+major=0 minor=0 patch=0
+while IFS= read -r tag || [ -n "$tag" ]; do
+    [[ $tag =~ $release ]] || continue
+    a=${BASH_REMATCH[1]} b=${BASH_REMATCH[2]} c=${BASH_REMATCH[3]}
+    if ((a > major || (a == major && (b > minor || (b == minor && c > patch))))); then
+        major=$a minor=$b patch=$c
+    fi
+done
+
+# Bumping the highest tag gives at least 0.0.1 and a version no earlier tag has.
+case $bump in
+    major) major=$((major + 1)) minor=0 patch=0 ;;
+    minor) minor=$((minor + 1)) patch=0 ;;
+    patch) patch=$((patch + 1)) ;;
+esac
+version=$major.$minor.$patch
+if ((minor >= 1000 || patch >= 1000)); then
+    echo "Cannot release $version: the update sequence needs minor and patch below 1000." >&2
+    exit 1
+fi
+echo "version=$version"
+echo "sequence=$((major * 1000000 + minor * 1000 + patch))"

@@ -8,7 +8,9 @@ version = "0.0.1"
 dependencies = [
  "rune",
  "rune-base64",
+ "rune-json",
  "rune-objc",
+ "rune-update",
 ]
 
 [[package]]
@@ -528,6 +530,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-sha"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=76a20d06238f66ee9251c3a369fa5b54dc1e0a2e#76a20d06238f66ee9251c3a369fa5b54dc1e0a2e"
+
+[[package]]
 name = "rune-shape"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=76a20d06238f66ee9251c3a369fa5b54dc1e0a2e#76a20d06238f66ee9251c3a369fa5b54dc1e0a2e"
@@ -681,6 +688,16 @@ version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=76a20d06238f66ee9251c3a369fa5b54dc1e0a2e#76a20d06238f66ee9251c3a369fa5b54dc1e0a2e"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "rune-update"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=76a20d06238f66ee9251c3a369fa5b54dc1e0a2e#76a20d06238f66ee9251c3a369fa5b54dc1e0a2e"
+dependencies = [
+ "rune-base64",
+ "rune-json",
+ "rune-sha",
 ]
 
 [[package]]
