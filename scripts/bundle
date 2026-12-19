@@ -6,12 +6,12 @@ case "${1:-dev}" in
     dev)
         name="Box Dev"
         id=com.joancaron.box.dev
-        cargo build --locked --release
+        features=""
         ;;
     distribution)
         name=Box
         id=com.joancaron.box
-        cargo build --locked --release --features distribution
+        features=distribution
         ;;
     *)
         echo "Usage: $0 [dev|distribution]" >&2
@@ -19,11 +19,13 @@ case "${1:-dev}" in
         ;;
 esac
 
+target=aarch64-apple-darwin
+cargo build --locked --release --target "$target" --target-dir target --features "$features"
 version=$(cargo pkgid --locked | sed 's/.*[#@]//')
 app="target/$name.app"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
-install -m 755 target/aarch64-apple-darwin/release/box-app "$contents/MacOS/$name"
+install -m 755 "target/$target/release/box-app" "$contents/MacOS/$name"
 install -m 644 resources/*.txt "$contents/Resources/"
 cat >"$contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
