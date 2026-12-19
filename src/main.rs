@@ -4,6 +4,7 @@ mod appearance;
 mod conversion;
 #[cfg(test)]
 mod tests;
+mod updates;
 mod view;
 
 use appearance::Appearance;
@@ -57,6 +58,7 @@ enum Feedback {
 struct BoxApp {
     handle: Option<AppHandle<Self>>,
     appearance: Appearance,
+    updates: Option<updates::Updates>,
     page: Page,
     drawer_collapsed: bool,
     overlay_return: Option<String>,
@@ -223,7 +225,7 @@ impl BoxApp {
     }
 
     fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
-        let mut changed = false;
+        let mut changed = self.poll_updates(now, tx);
         if matches!(self.feedback, Feedback::Copied { until } if now >= until) {
             self.feedback = Feedback::None;
             changed = true;
@@ -313,6 +315,12 @@ fn app() -> App<BoxApp> {
     };
     App::new(spec)
         .titlebar(Titlebar::new(view::HEADER))
+        .on_focus(|app, focused, tx| {
+            if let Some(updates) = &mut app.updates {
+                updates.focus(focused, tx.clock());
+                tx.request_poll();
+            }
+        })
         .on_close(BoxApp::close)
 }
 
@@ -329,9 +337,10 @@ fn main() {
     let state = BoxApp {
         handle: Some(handle),
         appearance,
+        updates: updates::Updates::enabled(),
         ..BoxApp::default()
     };
-    for item in state.view_menu() {
+    for item in state.menu() {
         app = app.menu_item(item);
     }
     app.with_state(state).run();

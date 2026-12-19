@@ -16,7 +16,7 @@ const DRAWER: f32 = 200.;
 pub const DOCK_AT: f32 = 640.;
 pub const HEADER: f32 = 52.;
 
-fn button(k: &Kit, key: &'static str, label: &'static str) -> El {
+fn button(k: &Kit, key: &'static str, label: impl Into<String>) -> El {
     let control = row()
         .key(key)
         .role("button")
@@ -155,7 +155,7 @@ fn rail(app: &BoxApp, k: &Kit) -> El {
             .help(name)
             .child(icon(glyph, 18.).color(if selected { c.text_base } else { c.text_muted }))
     };
-    col()
+    let mut rail = col()
         .w(RAIL)
         .h_full()
         .items_center()
@@ -188,12 +188,33 @@ fn rail(app: &BoxApp, k: &Kit) -> El {
                         .on_press(BoxApp::open_base64),
                 ),
         )
-        .child(el().grow(1.))
-        .child(
-            text(env!("CARGO_PKG_VERSION"))
-                .font(k.ty.small)
-                .color(c.text_muted),
-        )
+        .child(el().grow(1.));
+    if let Some(version) = app.updates.as_ref().and_then(|u| u.download()) {
+        let label = format!("Download Box {version}");
+        rail = rail.child(
+            button(k, "download", &label)
+                .w(64.)
+                .py(6.)
+                .mb(8.)
+                .fill(c.bg_button_neutral)
+                .help(&label)
+                .on_press(BoxApp::download_installer)
+                .child(
+                    text(label)
+                        .w(60.)
+                        .wrap_anywhere()
+                        .align(rune::Align::Center)
+                        .font(k.ty.small_medium)
+                        .color(c.text_base)
+                        .a11y_hidden(),
+                ),
+        );
+    }
+    rail.child(
+        text(env!("CARGO_PKG_VERSION"))
+            .font(k.ty.small)
+            .color(c.text_muted),
+    )
 }
 
 fn drawer(app: &BoxApp, k: &Kit, inset: f32) -> El {

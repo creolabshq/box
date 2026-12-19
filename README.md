@@ -17,10 +17,22 @@ Box opens on Home. It needs no account, no extra permissions and no other
 software. **Box › About Box** and the bottom of the left rail show the
 installed version. You can also open Box directly from the disk image.
 
+## Check for updates
+
+Box checks GitHub Releases in the background. To check now, choose
+**Box › Check for Updates…**. Box downloads and verifies newer releases
+without sending any text or conversion results to GitHub.
+
+If the download fails or you run Box from the disk image, click
+**Download Box X.Y.Z** above the installed version to download the installer
+in your browser.
+You can keep working offline.
+
 ## Build and open Box Dev
 
-Box Dev is the edition you build from source. It runs beside Box under its
-own identity and makes no update requests.
+Box Dev runs beside Box under its own identity. The default build below
+makes no update requests. Only [acceptance builds](docs/releasing.md#rehearse-with-box-dev)
+check the Box Dev test feed.
 
 Install the Xcode Command Line Tools and [rustup](https://rustup.rs/).
 From the repository root, run
@@ -48,7 +60,7 @@ or by clicking the dimmed area. In either navigation list, use ↑ and ↓
 to select a page. Press Return on Tools or Base64 to focus the input.
 
 Choose **View › Appearance** to follow macOS or keep Box in Light or Dark
-mode. Box saves only this preference. Box Dev has its own setting.
+mode. Box and Box Dev save this preference separately.
 
 If another app replaces the clipboard during a paste, Box may add or miss
 a leading U+FEFF (byte order mark). Copy the original text again and paste
