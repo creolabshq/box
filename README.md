@@ -1,8 +1,8 @@
 # Box
 
-Box encodes text as standard Base64 on an Apple Silicon Mac running
-macOS 15 or later. Conversion stays on the Mac. Box saves no conversion
-history.
+Box encodes text as standard Base64 and decodes it back on an Apple
+Silicon Mac running macOS 15 or later. Conversion stays on the Mac. Box
+saves no conversion history.
 
 ## Install Box
 
@@ -36,8 +36,19 @@ bundle ID `com.joancaron.box.dev`, separate from Box (`com.joancaron.box`).
 
 On Home, choose **Base64** or click **Tools**. Type or paste into **Text**.
 Use **Copy result** or ⌘↩ to copy the full result. You can also select
-text in either field and press ⌘C. **Clear** discards the session and its
-undo history. It leaves the clipboard unchanged.
+text in either field and press ⌘C. To decode, choose **Decode** or press
+⌘D, then paste the Base64. The input stays when you change direction.
+Decode ignores spaces, tabs and line breaks. **Clear** discards the session
+and its undo history. It leaves the clipboard unchanged. Home keeps the
+session in memory until you close the window or quit.
+
+Press ⌘B on Base64 to show or hide the Tools drawer. Below 640 pt, the
+drawer overlays the editor. You can also close this overlay with Escape
+or by clicking the dimmed area. In either navigation list, use ↑ and ↓
+to select a page. Press Return on Tools or Base64 to focus the input.
+
+Choose **View › Appearance** to follow macOS or keep Box in Light or Dark
+mode. Box saves only this preference. Box Dev has its own setting.
 
 If another app replaces the clipboard during a paste, Box may add or miss
 a leading U+FEFF (byte order mark). Copy the original text again and paste

@@ -9,6 +9,7 @@ dependencies = [
  "rune",
  "rune-base64",
  "rune-json",
+ "rune-kit",
  "rune-objc",
  "rune-update",
 ]
@@ -123,6 +124,7 @@ dependencies = [
  "rune-a11y",
  "rune-codecs",
  "rune-core",
+ "rune-cpu-boot",
  "rune-devtools",
  "rune-edit",
  "rune-el",
@@ -177,6 +179,11 @@ version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=76a20d06238f66ee9251c3a369fa5b54dc1e0a2e#76a20d06238f66ee9251c3a369fa5b54dc1e0a2e"
 
 [[package]]
+name = "rune-brotli"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=76a20d06238f66ee9251c3a369fa5b54dc1e0a2e#76a20d06238f66ee9251c3a369fa5b54dc1e0a2e"
+
+[[package]]
 name = "rune-codecs"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=76a20d06238f66ee9251c3a369fa5b54dc1e0a2e#76a20d06238f66ee9251c3a369fa5b54dc1e0a2e"
@@ -192,11 +199,25 @@ dependencies = [
  "js-sys",
  "libc",
  "rune-alloc",
+ "rune-json",
  "rune-motion",
  "rune-time",
  "rune-win32",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "rune-cpu-boot"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=76a20d06238f66ee9251c3a369fa5b54dc1e0a2e#76a20d06238f66ee9251c3a369fa5b54dc1e0a2e"
+dependencies = [
+ "bytemuck",
+ "procwatch",
+ "rune-core",
+ "rune-image",
+ "rune-paint",
+ "rune-text",
 ]
 
 [[package]]
@@ -246,6 +267,7 @@ source = "git+https://github.com/anomalyco/rune?rev=76a20d06238f66ee9251c3a369fa
 dependencies = [
  "js-sys",
  "rune-core",
+ "rune-json",
  "rune-text-types",
 ]
 
@@ -301,6 +323,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-headless"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=76a20d06238f66ee9251c3a369fa5b54dc1e0a2e#76a20d06238f66ee9251c3a369fa5b54dc1e0a2e"
+dependencies = [
+ "rune",
+]
+
+[[package]]
 name = "rune-host"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=76a20d06238f66ee9251c3a369fa5b54dc1e0a2e#76a20d06238f66ee9251c3a369fa5b54dc1e0a2e"
@@ -313,6 +343,7 @@ dependencies = [
  "rune-a11y",
  "rune-codecs",
  "rune-core",
+ "rune-cpu-boot",
  "rune-el",
  "rune-gpu",
  "rune-image",
@@ -359,6 +390,27 @@ source = "git+https://github.com/anomalyco/rune?rev=76a20d06238f66ee9251c3a369fa
 name = "rune-justify"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=76a20d06238f66ee9251c3a369fa5b54dc1e0a2e#76a20d06238f66ee9251c3a369fa5b54dc1e0a2e"
+
+[[package]]
+name = "rune-kit"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=76a20d06238f66ee9251c3a369fa5b54dc1e0a2e#76a20d06238f66ee9251c3a369fa5b54dc1e0a2e"
+dependencies = [
+ "rune-kit-core",
+]
+
+[[package]]
+name = "rune-kit-core"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=76a20d06238f66ee9251c3a369fa5b54dc1e0a2e#76a20d06238f66ee9251c3a369fa5b54dc1e0a2e"
+dependencies = [
+ "procwatch",
+ "rune",
+ "rune-core",
+ "rune-headless",
+ "rune-motion",
+ "rune-unicode",
+]
 
 [[package]]
 name = "rune-layout"
@@ -614,8 +666,8 @@ source = "git+https://github.com/anomalyco/rune?rev=76a20d06238f66ee9251c3a369fa
 dependencies = [
  "libc",
  "procwatch",
+ "rune-brotli",
  "rune-core",
- "rune-deflate",
  "rune-font",
  "rune-objc",
  "rune-text-types",
@@ -707,6 +759,7 @@ source = "git+https://github.com/anomalyco/rune?rev=76a20d06238f66ee9251c3a369fa
 dependencies = [
  "rune-core",
  "rune-deflate",
+ "rune-json",
  "rune-motion",
  "rune-shape",
 ]

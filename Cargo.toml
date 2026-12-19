@@ -9,13 +9,15 @@ distribution = []
 
 [dependencies]
 rune-base64 = { git = "https://github.com/anomalyco/rune", rev = "76a20d06238f66ee9251c3a369fa5b54dc1e0a2e" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "76a20d06238f66ee9251c3a369fa5b54dc1e0a2e", default-features = false }
 rune-objc = { git = "https://github.com/anomalyco/rune", rev = "76a20d06238f66ee9251c3a369fa5b54dc1e0a2e", features = ["app-kit", "foundation"] }
 
 [dependencies.rune]
 git = "https://github.com/anomalyco/rune"
 rev = "76a20d06238f66ee9251c3a369fa5b54dc1e0a2e"
 default-features = false
-features = ["accessibility", "embedded-sans", "icons", "macos-standard-menus", "metal-backend", "png", "text-edit"]
+# AAT shapes joined Apple emoji. Metal needs layer-effects to dim a whole disabled control.
+features = ["aat", "accessibility", "icons", "json", "layer-effects", "macos-standard-menus", "metal-backend", "png", "text-edit", "woff2"]
 
 # The release workflow verifies the signed update manifest with Rune's own checks.
 [dev-dependencies]
