@@ -1,0 +1,760 @@
+<!DOCTYPE html>
+<!--
+  PROTOTYPE, throwaway. It is not part of the app. It stays as the record of the layout review.
+  Question: How should Home and Tools fit into a T3 Code layout? (creolabshq/box#8)
+  Plan: four variants of Box's Mac window on one page, switchable with the bottom bar,
+  ← / → or #variant-a to #variant-d. Astryx tokens come from
+  meta/astryx@6319853 (packages/native/apple/.../Generated/*Theme.swift).
+  Base64 follows the decision in creolabshq/box#5.
+  Selected in review: variant D (two drawers: a fixed rail and a 200 pt Tools drawer), theme Neutral with
+  Astryx's own values (no changes in the Checks panel), macOS appearance with a View menu
+  override. It replaced variant A. The page opens on it.
+  Stone was rejected: its error colour sits too close to its focus border.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Box layout prototype</title>
+<meta name="claude:search" content="An interactive prototype of a small Mac app window with sidebar navigation, a Home page and a Base64 encode and decode tool. A floating bar switches between four layout variants, light and dark appearance and seven Astryx color themes, and loads states such as a decode error. A checks panel shows contrast for the selected row, field borders, focus and errors. It resembles a macOS app mock-up or UI prototype.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Albert+Sans:wght@400;500;600;700&family=DM+Sans:wght@400;500;600;700&family=Figtree:wght@400;500;600;700&family=Outfit:wght@400;500;600;700&family=Poppins:wght@400;500;600;700&display=swap">
+<style>
+:root{color-scheme:light dark;--d1:light-dark(#cfd3dc,#0f1014);--d2:light-dark(#e9e4da,#24252c);--bar:#16171b;--bar2:#26272d;--barx:#f2f2f4;--mute:#a9aab3}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html{height:100%}
+body{margin:0;min-height:100%;background:linear-gradient(155deg,var(--d1),var(--d2)) fixed;color:light-dark(#15161a,#ececf0);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+#desk{padding:24px 16px 160px}
+#stage{display:flex;flex-wrap:wrap;gap:28px;justify-content:center}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+/* ---------- The Mac window. Theme tokens arrive as custom properties from script. ---------- */
+.win{--fast:175ms;--ease:cubic-bezier(.24,1,.4,1);position:relative;width:min(1000px,100%);height:clamp(400px,calc(100vh - 200px),680px);min-width:300px;min-height:360px;max-width:100%;resize:both;overflow:hidden;border-radius:12px;container:win/inline-size;color:var(--tx);font-family:var(--font);font-size:var(--fs);line-height:var(--lh);box-shadow:0 0 0 .5px rgba(0,0,0,.4),0 24px 64px rgba(0,0,0,.3),0 6px 16px rgba(0,0,0,.15);-webkit-font-smoothing:antialiased;cursor:default}
+.win::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:20;box-shadow:inset 0 0 0 .5px rgba(255,255,255,var(--edge,0))}
+.win[data-mode=d]{--edge:.16}
+@media(min-width:1560px){.both .win{width:calc(50% - 14px)}}
+@media(prefers-reduced-motion:reduce){.win{--fast:0s}.win *{transition:none!important}}
+.lights{position:absolute;top:19px;left:19px;display:flex;gap:8px;z-index:12}
+.lights i{width:12px;height:12px;border-radius:50%;background:#ff5f57;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.18)}
+.lights i:nth-child(2){background:#febc2e}.lights i:nth-child(3){background:#28c840}
+.frame{display:grid;grid-template-columns:var(--sbw,240px) minmax(0,1fr);height:100%;background:var(--body)}
+.sb{display:flex;flex-direction:column;background:var(--body);padding:0 10px 10px;overflow:auto;z-index:10;user-select:none}
+.sb-top{height:52px;flex:none;display:flex;align-items:center;padding-left:68px}
+.brand{font-weight:600}
+.nav{display:flex;flex-direction:column;gap:2px}
+.sec{font-size:12px;line-height:20px;font-weight:500;color:var(--tx2);padding:14px 8px 4px}
+.row{display:flex;align-items:center;gap:8px;width:100%;height:var(--h-md);padding:0 8px;border:0;border-radius:var(--r-el);background:transparent;color:var(--tx);font:inherit;text-align:start;transition:background-color 130ms var(--ease)}
+.row:hover{background:var(--hov)}
+.row[aria-current=page]{background:var(--sel);color:var(--sel-tx)}
+.row[aria-current=page]:hover{background-image:linear-gradient(var(--hov),var(--hov))}
+.row>span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ic{width:16px;height:16px;flex:none}
+.row .ic{color:var(--tx2)}.row[aria-current=page] .ic{color:inherit}
+.dot{width:6px;height:6px;border-radius:50%;flex:none}
+.dot.on{background:var(--tx2)}.dot.bad{background:var(--berr)}
+.sb-foot{margin-top:auto;padding:8px;font-size:12px;line-height:20px;color:var(--tx2)}
+.main{display:flex;flex-direction:column;min-height:0;background:var(--surf);border-left:1px solid var(--line);position:relative}
+.hd{height:52px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--line);user-select:none}
+.ttl{margin:0;font-size:var(--fs);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sp{flex:1}
+.acts{display:flex;align-items:center;gap:8px}
+.view{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column}
+.muted{color:var(--tx2)}
+.small{font-size:12px;line-height:20px}
+.win h2{margin:0;font-size:20px;line-height:28px;font-weight:600}
+.win h3{margin:0;font-size:var(--fs);font-weight:600}
+.win p{margin:0}
+.win :focus-visible{outline:2px solid var(--ac);outline-offset:3px}
+.win textarea:focus-visible,.win input:focus-visible{outline:0}
+kbd{font:inherit;font-size:12px;opacity:.7;white-space:nowrap}
+.kic{width:.95em;height:.95em;vertical-align:-.12em;stroke-width:2.2}
+
+/* Sidebar collapse: ⌘B hides it on wide windows; below 640px it becomes an overlay. */
+.scrim{display:none}
+.frame.sb-off{grid-template-columns:0 minmax(0,1fr)}
+.frame.sb-off>.sb{visibility:hidden}
+.frame.sb-off .hd{padding-left:88px}
+@container win (max-width:639px){
+  .frame:not(.v-c){grid-template-columns:0 minmax(0,1fr)}
+  .frame:not(.v-c)>.sb{visibility:visible;position:absolute;inset:0 auto 0 0;width:min(260px,85%);transform:translateX(-102%);transition:transform 230ms var(--ease);box-shadow:0 12px 32px rgba(0,0,0,.25)}
+  .frame.sb-open>.sb{transform:none}
+  .frame.sb-open>.scrim{display:block;position:absolute;inset:0;z-index:9;background:rgba(0,0,0,.25)}
+  .frame:not(.v-c) .hd{padding-left:88px}
+  .bt{display:none}
+}
+
+/* Controls, after Astryx Button, Item and Field. */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:var(--h-md);padding:0 12px;border:0;border-radius:var(--r-el);background-color:var(--neu);color:var(--tx);font:inherit;font-weight:500;white-space:nowrap;flex:none}
+.btn:hover{background-image:linear-gradient(var(--hov),var(--hov))}
+.btn:active{background-image:linear-gradient(var(--prs),var(--prs))}
+.btn.pri{background-color:var(--ac);color:var(--onac)}
+.btn.ghost{background-color:transparent}
+.btn.icon{width:var(--h-md);padding:0}
+.btn.sm{height:var(--h-sm);padding:0 10px}
+.btn:disabled{opacity:.5;pointer-events:none}
+.seg{display:inline-flex;gap:2px;padding:2px;border-radius:var(--r-el);background:var(--neu)}
+.seg button{height:calc(var(--h-md) - 4px);padding:0 12px;border:0;border-radius:calc(var(--r-el) - 2px);background:transparent;color:var(--tx2);font:inherit;font-weight:500}
+.seg button:hover{color:var(--tx)}
+.seg [aria-checked=true]{background:var(--surf);color:var(--tx);box-shadow:0 1px 2px rgba(0,0,0,.14),0 0 0 .5px rgba(0,0,0,.06)}
+.win[data-mode=d] .seg [aria-checked=true]{background:rgba(255,255,255,.16)}
+.fld{display:flex;flex-direction:column;gap:6px;min-height:0}
+.lbl{display:flex;align-items:center;gap:8px;min-height:20px;font-weight:500}
+.box{display:flex;flex-direction:column;border:1px solid var(--bctl);border-radius:var(--r-el);background:var(--surf);padding:4px 8px;transition:border-color var(--fast) var(--ease),box-shadow var(--fast) var(--ease)}
+.box.ro{background:var(--body);border-color:var(--line)}
+.box:hover:not(:focus-within){box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--bctl) 30%,transparent)}
+.box:focus-within,.box.pf{border-color:var(--ac);box-shadow:inset 0 0 0 2px var(--acm)}
+.box.bad,.box.bad:focus-within,.box.bad.pf{border-color:var(--berr)}
+.win[data-ring=outer] .box:focus-within,.win[data-ring=outer] .box.pf{outline:2px solid var(--ac);outline-offset:2px}
+.box textarea{flex:1;width:100%;min-height:0;border:0;outline:0;padding:4px 0;margin:0;background:transparent;color:var(--tx);font:inherit;resize:none;overflow:auto}
+.box textarea::placeholder{color:var(--txd)}
+.box textarea.mono{font-family:var(--mono);font-size:13px;word-break:break-all}
+.err{display:flex;gap:6px;align-items:flex-start;color:var(--terr);font-size:12px;line-height:20px}
+.err:empty,.banner:empty{display:none}
+.err .ic,.banner .ic{width:14px;height:14px;margin-top:3px}
+
+/* Variant A: source list, actions in the header. */
+.col{flex:1;display:flex;flex-direction:column;gap:16px;width:100%;max-width:860px;margin:0 auto;padding:20px 24px 24px;min-height:0}
+.col .fld{flex:1}
+.col .box{flex:1;min-height:88px}
+.homeA{width:100%;max-width:520px;margin:auto;padding:32px 24px;display:flex;flex-direction:column;gap:8px}
+.mark{width:40px;height:40px;border-radius:var(--r-ct);background:var(--ac);color:var(--onac);display:grid;place-items:center;margin-bottom:8px}
+.mark .ic{width:22px;height:22px}
+.sec2{font-size:12px;line-height:20px;font-weight:500;color:var(--tx2);margin:14px 0 2px}
+.trow{display:flex;align-items:center;gap:12px;width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-ct);background:var(--surf);color:var(--tx);font:inherit;text-align:start}
+.trow:hover{background-image:linear-gradient(var(--hov),var(--hov))}
+.trow .tx{flex:1;display:flex;flex-direction:column}
+.trow small,.homeA small{font-size:12px;line-height:20px;color:var(--tx2)}
+.trow>.ic{color:var(--tx2)}
+.tico{width:32px;height:32px;border-radius:var(--r-el);background:var(--neu);display:grid;place-items:center;flex:none}
+.keys{margin:0;display:grid;grid-template-columns:auto 1fr;gap:4px 16px;font-size:13px;line-height:20px}
+.keys>div{display:contents}
+.keys dt{font-weight:500}.keys dd{margin:0;color:var(--tx2)}
+
+/* Variant B: tool palette, input docked at the bottom like a composer. */
+.palbtn{display:flex;align-items:center;gap:8px;height:var(--h-md);margin:0 0 10px;padding:0 8px 0 10px;border:1px solid var(--line);border-radius:var(--r-el);background:var(--surf);color:var(--tx2);font:inherit;text-align:start}
+.palbtn span{flex:1}.palbtn:hover{color:var(--tx)}
+.homeB{width:100%;max-width:560px;margin:auto;padding:32px 24px 16%;display:flex;flex-direction:column;gap:16px;text-align:center}
+.pal{display:flex;flex-direction:column;border:1px solid var(--bctl);border-radius:var(--r-ct);background:var(--surf);overflow:hidden;text-align:start}
+.pal:focus-within{border-color:var(--ac);box-shadow:inset 0 0 0 2px var(--acm)}
+.pal-in{display:flex;align-items:center;gap:8px;padding:0 12px;height:var(--h-lg);border-bottom:1px solid var(--line)}
+.pal-in .ic{color:var(--tx2)}
+.pal-in input{flex:1;height:100%;border:0;outline:0;background:transparent;color:var(--tx);font:inherit}
+.pal-in input::placeholder{color:var(--txd)}
+.pal-list{list-style:none;margin:0;padding:6px;display:flex;flex-direction:column;gap:2px}
+.pal-list li{display:flex;align-items:center;gap:10px;height:var(--h-md);padding:0 8px;border-radius:var(--r-el)}
+.pal-list li span{flex:1}
+.pal-list li small{color:var(--tx2);font-size:12px}
+.pal-list li .ic{color:var(--tx2)}
+.pal-list li[aria-selected=true]{background:var(--sel);color:var(--sel-tx)}
+.pal-list li[aria-selected=true] small,.pal-list li[aria-selected=true] .ic{color:inherit}
+.pal-list li:hover:not([aria-selected=true]){background:var(--hov)}
+.pal-list .none{color:var(--tx2)}
+.pal-hint{font-size:12px;line-height:20px;color:var(--tx2);padding:6px 12px 8px;border-top:1px solid var(--line)}
+.palov{position:absolute;inset:0;z-index:15;background:rgba(0,0,0,.18);display:flex;justify-content:center;align-items:flex-start;padding:72px 16px}
+.palov .pal{width:min(520px,100%);box-shadow:0 12px 32px rgba(0,0,0,.25)}
+.trans{flex:1;display:flex;flex-direction:column;gap:6px;width:100%;max-width:860px;margin:0 auto;padding:20px 24px 12px;min-height:0}
+.trans .box{flex:1;min-height:80px}
+.dock{width:100%;max-width:860px;margin:0 auto;padding:0 24px 20px}
+.banner{display:flex;gap:6px;align-items:flex-start;margin:0 14px;padding:6px 12px;border:1px solid var(--berr);border-bottom:0;border-radius:var(--r-el) var(--r-el) 0 0;background:var(--surf);color:var(--terr);font-size:12px;line-height:20px}
+.box.composer{border-radius:var(--r-ct);padding:8px 8px 8px 12px;box-shadow:0 2px 8px rgba(0,0,0,.06)}
+.composer textarea{flex:none;min-height:44px}
+.ctool{display:flex;align-items:center;gap:8px;padding-top:6px}
+.chip{display:inline-flex;align-items:center;gap:6px;height:var(--h-sm);padding:0 10px;border:0;border-radius:var(--r-el);background:var(--neu);color:var(--tx);font:inherit;font-size:13px;font-weight:500}
+.chip:hover{background-image:linear-gradient(var(--hov),var(--hov))}
+
+/* Variant C: icon rail, input and result side by side. */
+.v-c{--sbw:76px}
+.v-c.sb-wide{--sbw:208px}
+.v-c .sb{padding:0 12px 12px}
+.v-c .row{justify-content:center;padding:0;height:40px}
+.v-c .row .ic{width:18px;height:18px}
+.v-c .row .rl{display:none}
+.v-c.sb-wide .row{justify-content:flex-start;padding:0 10px}
+.v-c.sb-wide .row .rl{display:block}
+.v-c .sep{height:1px;background:var(--line);margin:8px 6px}
+.homeC{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;padding:20px 24px;align-content:start}
+@container win (min-width:640px){.tile.big{grid-column:span 2}}
+.tile{background:var(--body);border-radius:var(--r-ct);padding:16px;display:flex;flex-direction:column;gap:6px}
+.th{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}
+.th .tico{background:var(--surf)}
+.state{font-size:12px;line-height:20px;padding:0 8px;border-radius:999px;background:var(--neu);color:var(--tx2)}
+.state.bad{background:var(--errm);color:var(--tx)}
+.tf{margin-top:auto;padding-top:8px}
+.split{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 48px minmax(0,1fr);min-height:0;padding:16px 16px 20px}
+.pane{display:flex;flex-direction:column;gap:6px;min-height:0}
+.ph{display:flex;align-items:center;gap:8px;height:var(--h-sm);font-weight:500}
+.pane .box{flex:1;min-height:80px}
+.gut{display:flex;align-items:center;justify-content:center;position:relative}
+.gut::before{content:"";position:absolute;top:34px;bottom:0;left:50%;width:1px;background:var(--line)}
+.swap{position:relative;width:36px;height:36px;border-radius:50%;border:1px solid var(--line);background:var(--surf);color:var(--tx);display:grid;place-items:center;box-shadow:0 1px 3px rgba(0,0,0,.1)}
+.swap:hover{background-image:linear-gradient(var(--hov),var(--hov))}
+.v-c .err{padding:6px 10px;border-radius:var(--r-in);background:var(--errm);color:var(--tx)}
+.v-c .err .ic{color:var(--terr)}
+@container win (max-width:719px){
+  .split{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) 44px minmax(0,1fr)}
+  .gut::before{top:50%;bottom:auto;left:0;right:0;width:auto;height:1px}
+  .swap .ic{transform:rotate(90deg)}
+}
+
+/* Variant D: two drawers. A fixed rail (Home, Tools) that holds the traffic lights, then a Tools drawer.
+   Only the Tools drawer hides or narrows. */
+.frame.v-d{--rw:76px;--dw:200px;grid-template-columns:var(--rw) var(--dw) minmax(0,1fr)}
+.frame.v-d.sb-off,.frame.v-d[data-view=home]{--dw:0px}
+.frame.v-d.sb-off>.sb,.frame.v-d[data-view=home]>.sb{visibility:hidden}
+.frame.v-d .hd{padding-left:12px}
+.v-d>.sb{border-left:1px solid var(--line)}
+.dh{height:52px;flex:none;display:flex;align-items:center;padding:0 8px;font-weight:600}
+.rail{display:flex;flex-direction:column;align-items:center;gap:6px;padding:56px 0 14px;background:var(--body);z-index:11;user-select:none}
+.logo{width:36px;height:36px;border-radius:var(--r-el);background:var(--ac);color:var(--onac);display:grid;place-items:center;margin-bottom:10px}
+.logo .ic{width:20px;height:20px}
+.rbtn{width:44px;height:40px;display:grid;place-items:center;border:0;border-radius:var(--r-el);background:transparent;color:var(--tx2);transition:background-color 130ms var(--ease)}
+.rbtn .ic{width:18px;height:18px}
+.rbtn:hover{background:var(--hov)}
+.rbtn[aria-current=page]{background:var(--sel);color:var(--sel-tx)}
+.rfoot{margin-top:auto;font-size:12px;line-height:20px;color:var(--tx2)}
+@container win (max-width:639px){
+  .frame.v-d{--dw:0px}
+  .frame.v-d>.sb{left:var(--rw);width:200px}
+}
+
+/* ---------- Prototype chrome. Not part of the design under review. ---------- */
+#bar{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:100;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px;width:max-content;max-width:calc(100% - 24px);padding:6px;border-radius:16px;background:var(--bar);color:var(--barx);font:13px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.35),0 0 0 1px rgba(255,255,255,.08);color-scheme:dark}
+#bar .g,#panel .pg{display:flex;align-items:center;gap:2px;padding:2px;border-radius:11px;background:var(--bar2)}
+#bar button,#bar select{height:36px;min-width:36px;padding:0 10px;border:0;border-radius:9px;background:transparent;color:inherit;font:inherit;cursor:pointer}
+#bar button:hover{background:rgba(255,255,255,.08)}
+#bar [aria-pressed=true],#bar [aria-expanded=true]{background:#f2f2f4;color:#16171b}
+#bar select{background:var(--bar2)}
+#bar :focus-visible{outline:2px solid #7cb4ff;outline-offset:2px}
+#prev,#next{font-size:20px}
+#vl{min-width:170px;text-align:center;font-weight:600;padding:0 4px}
+#vl small{display:block;font-weight:400;font-size:12px;color:var(--mute)}
+#panel{position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%);width:min(620px,calc(100vw - 24px));max-height:calc(100vh - 140px);overflow:auto;padding:14px 16px;border-radius:14px;background:var(--bar);box-shadow:0 10px 30px rgba(0,0,0,.35),0 0 0 1px rgba(255,255,255,.08)}
+#panel h2{font-size:14px;margin:0}
+#panel .pn{color:var(--mute);margin:4px 0 10px;font-size:12px;line-height:1.5}
+#panel .pg button{height:32px;font-size:12px}
+.opt{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:6px 0;border-top:1px solid rgba(255,255,255,.08)}
+.ct{width:100%;border-collapse:collapse;margin:10px 0 4px;font-variant-numeric:tabular-nums}
+.ct th,.ct td{padding:5px 6px;text-align:start;border-top:1px solid rgba(255,255,255,.08);font-weight:400}
+.ct th{color:var(--mute)}
+.ct td+td,.ct th+th{text-align:end;white-space:nowrap}
+.ct .tgt{color:var(--mute);font-size:12px}
+.ok{color:#7ee0a1}.no{color:#ff9b93}
+</style>
+</head>
+<body>
+<main id="desk"><div id="stage" aria-label="Box window"></div></main>
+
+<div id="bar" role="region" aria-label="Prototype controls">
+  <div class="g">
+    <button id="prev" aria-label="Previous variant" title="Previous variant (←)">‹</button>
+    <div id="vl" aria-live="polite"></div>
+    <button id="next" aria-label="Next variant" title="Next variant (→)">›</button>
+  </div>
+  <div class="g"><label class="sr" for="theme">Astryx theme</label>
+    <select id="theme">
+      <option>Neutral</option><option>Stone</option><option value="Default">Default (Core)</option><option>Butter</option><option>Chocolate</option><option>Matcha</option><option value="Y2K">Y2K</option>
+    </select>
+  </div>
+  <div class="g" id="appear" role="group" aria-label="Appearance">
+    <button data-a="system">System</button><button data-a="light">Light</button><button data-a="dark">Dark</button><button data-a="both">Both</button>
+  </div>
+  <div class="g" role="group" aria-label="Load a state">
+    <button data-scn="fresh">Fresh</button><button data-scn="enc">Café 🙂</button><button data-scn="err">Error + focus</button>
+  </div>
+  <button id="chk" aria-expanded="false" aria-controls="panel">Checks</button>
+  <div id="panel" hidden>
+    <h2>Checks</h2>
+    <p class="pn">Each switch replaces one Astryx value. Decide which differences are acceptable.</p>
+    <div class="opt"><span>Selected sidebar row</span><div class="pg" data-dev="sel"><button data-v="astryx">Astryx muted</button><button data-v="pressed">Pressed fill</button><button data-v="accent">Accent fill</button></div></div>
+    <div class="opt"><span>Field border</span><div class="pg" data-dev="border"><button data-v="astryx">Astryx</button><button data-v="raised">Raised to 3:1</button></div></div>
+    <div class="opt"><span>Focus on an invalid field</span><div class="pg" data-dev="ring"><button data-v="astryx">Astryx inset</button><button data-v="outer">Outer ring</button></div></div>
+    <div class="opt"><span>Typeface</span><div class="pg" data-dev="font"><button data-v="theme">Theme font</button><button data-v="system">System font</button></div></div>
+    <table class="ct"><thead><tr><th scope="col" id="cth">Contrast</th><th scope="col">Light</th><th scope="col">Dark</th></tr></thead><tbody id="ctb"></tbody></table>
+    <p class="pn">Drag the lower-right corner of a window to resize it. ← and → switch variants when the focus is outside the window. A web text field changes CRLF to LF, and the browser can take some Command shortcuts. The native fields must keep CRLF.</p>
+  </div>
+</div>
+
+<script>
+{
+const THEMES = {Neutral:{"l":{"ac":"#1b1b1b","acm":"rgba(0,0,0,0.055)","body":"#f1f1f1","surf":"#ffffff","line":"rgba(0,0,0,0.078)","bctl":"#d4d4d4","berr":"#c0262c","errm":"#ffc4be","neu":"rgba(0,0,0,0.059)","onac":"#ffffff","hov":"rgba(0,0,0,0.051)","prs":"rgba(0,0,0,0.102)","txd":"#919191","terr":"#c0262c","tx":"#000000","tx2":"#474747","tok":"#2f7d33"},"d":{"ac":"#f1f1f1","acm":"rgba(255,255,255,0.047)","body":"#1b1b1b","surf":"#262626","line":"rgba(255,255,255,0.102)","bctl":"#525252","berr":"#ffaea7","errm":"rgba(255,152,144,0.239)","neu":"rgba(255,255,255,0.102)","onac":"#111111","hov":"rgba(255,255,255,0.051)","prs":"rgba(255,255,255,0.102)","txd":"#525252","terr":"#ffaea7","tx":"#ffffff","tx2":"#9e9e9e","tok":"#90ca90"},"r":[10,12,6],"h":[28,32,36],"f":"Figtree","b":[14.0,1.4286]},Stone:{"l":{"ac":"#25252a","acm":"rgba(37,37,42,0.078)","body":"#f0f0f7","surf":"#ffffff","line":"#e2e2e8","bctl":"#848489","berr":"#603c37","errm":"#fbdad4","neu":"rgba(37,37,42,0.059)","onac":"#ffffff","hov":"rgba(37,37,42,0.051)","prs":"rgba(37,37,42,0.102)","txd":"#d4d3dd","terr":"#603c37","tx":"#25252a","tx2":"#5f5f64","tok":"#354f31"},"d":{"ac":"#f0f0f9","acm":"rgba(240,240,249,0.125)","body":"#101018","surf":"#1b1b21","line":"rgba(240,240,249,0.102)","bctl":"#77777c","berr":"#f7dbd7","errm":"#e0bdb8","neu":"rgba(240,240,249,0.102)","onac":"#25252a","hov":"rgba(240,240,249,0.051)","prs":"rgba(240,240,249,0.102)","txd":"#5e5e64","terr":"#f7dbd7","tx":"#f0f0f9","tx2":"#ababb3","tok":"#d5e9d2"},"r":[8,12,4],"h":[28,32,36],"f":"Figtree","b":[14.0,1.4286]},Default:{"l":{"ac":"#0064e0","acm":"rgba(0,130,251,0.2)","body":"#f1f4f7","surf":"#ffffff","line":"rgba(5,54,89,0.098)","bctl":"#878d95","berr":"#7b0210","errm":"rgba(227,25,59,0.2)","neu":"rgba(5,54,89,0.102)","onac":"#ffffff","hov":"rgba(5,54,89,0.047)","prs":"rgba(5,54,89,0.098)","txd":"#a4b0bc","terr":"#7b0210","tx":"#0a1317","tx2":"#445564","tok":"#09441f"},"d":{"ac":"#0171e3","acm":"rgba(0,130,251,0.247)","body":"#111112","surf":"#1f1f22","line":"rgba(242,244,246,0.098)","bctl":"#666a70","berr":"#ffb2b8","errm":"rgba(245,57,79,0.247)","neu":"rgba(223,226,229,0.2)","onac":"#ffffff","hov":"rgba(255,255,255,0.047)","prs":"rgba(255,255,255,0.098)","txd":"#6f747c","terr":"#ffb2b8","tx":"#dfe2e5","tx2":"#b0b5bb","tok":"#a5f690"},"r":[8,12,4],"h":[28,32,36],"f":"-apple-system","b":[14.0,1.4286]},Butter:{"l":{"ac":"#225bff","acm":"rgba(34,91,255,0.2)","body":"#fdfbe4","surf":"#ffffff","line":"#e5e3d4","bctl":"#89877a","berr":"#6f1400","errm":"rgba(130,27,0,0.2)","neu":"rgba(29,28,17,0.059)","onac":"#ffffff","hov":"rgba(29,28,17,0.051)","prs":"rgba(29,28,17,0.102)","txd":"#adac9e","terr":"#6f1400","tx":"#1d1c11","tx2":"#605f52","tok":"#004a05"},"d":{"ac":"#fdee8c","acm":"rgba(253,238,140,0.251)","body":"#261a13","surf":"#2e2117","line":"rgba(243,242,226,0.102)","bctl":"#79786a","berr":"#ffb09b","errm":"rgba(255,197,181,0.251)","neu":"rgba(243,242,226,0.102)","onac":"#1d1c11","hov":"rgba(243,242,226,0.051)","prs":"rgba(243,242,226,0.102)","txd":"#605f52","terr":"#ffb09b","tx":"#f3f2e2","tx2":"#adac9e","tok":"#a8d4a6"},"r":[8,12,6],"h":[32,40,48],"f":"Outfit","b":[14.0,1.4286]},Chocolate:{"l":{"ac":"#8c5927","acm":"rgba(140,89,39,0.078)","body":"#fffcf7","surf":"#fffcf7","line":"#c4ac95","bctl":"#a67a50","berr":"#cc0000","errm":"rgba(253,0,0,0.125)","neu":"rgba(140,89,39,0.059)","onac":"#ffffff","hov":"rgba(74,53,32,0.051)","prs":"rgba(74,53,32,0.102)","txd":"#c4ac95","terr":"#cc0000","tx":"#4a3520","tx2":"#894d0e","tok":"#526f00"},"d":{"ac":"#d4a06a","acm":"rgba(212,160,106,0.125)","body":"#141010","surf":"#1c1610","line":"rgba(237,228,212,0.102)","bctl":"#7c6855","berr":"#ff7a7a","errm":"rgba(255,92,92,0.125)","neu":"rgba(237,228,212,0.102)","onac":"#4a3520","hov":"rgba(237,228,212,0.051)","prs":"rgba(237,228,212,0.102)","txd":"#6b5540","terr":"#ff7a7a","tx":"#ede4d4","tx2":"#c4a882","tok":"#a8d43a"},"r":[10,12,6],"h":[28,32,36],"f":"Albert Sans","b":[14.0,1.4286]},Matcha:{"l":{"ac":"#3e481d","acm":"rgba(62,72,29,0.078)","body":"#f0f0e0","surf":"#ffffff","line":"#dce3ce","bctl":"#7c8a54","berr":"#cc0000","errm":"rgba(253,0,0,0.125)","neu":"rgba(62,72,29,0.059)","onac":"#ffffff","hov":"rgba(62,72,29,0.051)","prs":"rgba(62,72,29,0.102)","txd":"#c0cba9","terr":"#cc0000","tx":"#3e481d","tx2":"#5a6b2a","tok":"#3d7a00"},"d":{"ac":"#c0cba9","acm":"rgba(192,203,169,0.125)","body":"#12140e","surf":"#1a1c14","line":"rgba(192,203,169,0.102)","bctl":"#657144","berr":"#ff7a7a","errm":"rgba(255,92,92,0.125)","neu":"rgba(192,203,169,0.102)","onac":"#3e481d","hov":"rgba(192,203,169,0.051)","prs":"rgba(192,203,169,0.102)","txd":"#5a6440","terr":"#ff7a7a","tx":"#c0cba9","tx2":"#a8bf6a","tok":"#80d43a"},"r":[12,18,6],"h":[36,40,44],"f":"DM Sans","b":[16.0,1.5]},Y2K:{"l":{"ac":"#2d241b","acm":"rgba(45,36,27,0.078)","body":"#cccffa","surf":"#ffffff","line":"#382e24","bctl":"#382e24","berr":"#880023","errm":"#ffc3c3","neu":"rgba(45,36,27,0.063)","onac":"#ffffff","hov":"rgba(45,36,27,0.051)","prs":"rgba(45,36,27,0.102)","txd":"#d1c5b8","terr":"#880023","tx":"#2d241b","tx2":"#5a5146","tok":"#3f4e00"},"d":{"ac":"#edeffc","acm":"rgba(237,239,252,0.125)","body":"#0e0f1a","surf":"#16182b","line":"rgba(237,239,252,0.102)","bctl":"#636889","berr":"#ff969a","errm":"#ffc3c3","neu":"rgba(237,239,252,0.102)","onac":"#16182b","hov":"rgba(237,239,252,0.051)","prs":"rgba(237,239,252,0.102)","txd":"#4a4f6b","terr":"#ff969a","tx":"#edeffc","tx2":"#a6acd6","tok":"#b5d263"},"r":[0,0,0],"h":[32,40,48],"f":"Poppins","b":[16.0,1.5]}};
+const SYS = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+const MONO = "ui-monospace, 'SF Mono', Menlo, Monaco, Consolas, monospace";
+const VARS = [
+  {k:'a', n:'Source list', d:'Replaced by D · sidebar rows, actions in the header'},
+  {k:'b', n:'Composer', d:'Tool palette, input docked at the bottom'},
+  {k:'c', n:'Split panes', d:'Icon rail, input and result side by side'},
+  {k:'d', n:'Two drawers', d:'Selected · fixed rail, Tools drawer that hides'},
+];
+const DEV = {sel:'astryx', border:'astryx', ring:'astryx', font:'theme'};
+const R = {v:'d', theme:'Neutral', appear:'system', dev:{...DEV}};
+
+// Lucide icons (ISC), the set Astryx Neutral ships.
+const IC = {
+  home:'<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  binary:'<rect x="14" y="14" width="4" height="6" rx="2"/><rect x="6" y="4" width="4" height="6" rx="2"/><path d="M6 20h4"/><path d="M14 10h4"/><path d="M6 14h2v6"/><path d="M14 4h2v6"/>',
+  copy:'<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+  x:'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  swap:'<path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/>',
+  panel:'<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
+  alert:'<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>',
+  search:'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  arrow:'<path d="m9 18 6-6-6-6"/>',
+  cmd:'<path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/>',
+  enter:'<polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>',
+  wrench:'<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+  box:'<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
+};
+const ic = (n, c = 'ic') => `<svg class="${c}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n]}</svg>`;
+
+// Linux fonts often lack ⌘ and ↩, so visible shortcuts draw them as icons.
+const kb = s => s.replace(/⌘/g, ic('cmd', 'kic')).replace(/↩/g, ic('enter', 'kic'));
+
+// ---------- Base64, as decided in "What should Base64 string encode/decode accept and return?" ----------
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+function encode(s){
+  const b = new TextEncoder().encode(s);
+  let bin = '';
+  for(let i = 0; i < b.length; i += 32768) bin += String.fromCharCode.apply(null, b.subarray(i, i + 32768));
+  return {ok: btoa(bin)};
+}
+function decode(s){
+  const t = s.replace(/[ \t\r\n]/g, '');
+  if(!t) return {ok: ''};
+  const bad = t.search(/[^A-Za-z0-9+/=]/);
+  if(bad >= 0){
+    const ch = t[bad];
+    return {err: ch === '-' || ch === '_' ? `“${ch}” belongs to URL-safe Base64. Box decodes standard Base64, which uses “+” and “/”.` : `“${ch}” is not a Base64 character.`};
+  }
+  const p = t.indexOf('=');
+  if(p >= 0 && /[^=]/.test(t.slice(p))) return {err: 'Characters follow the “=” padding. Padding can only end the text.'};
+  const pads = p < 0 ? 0 : t.length - p;
+  if(pads > 2) return {err: 'Too much padding. Base64 ends with “=” or “==” at most.'};
+  if(t.length % 4) return {err: pads ? 'The padding is incomplete. The length must be a multiple of 4.' : 'The padding is missing. Add “=” or “==” so the length is a multiple of 4.'};
+  const last = t[t.length - pads - 1];
+  if((pads === 2 && B64.indexOf(last) & 15) || (pads === 1 && B64.indexOf(last) & 3)) return {err: `“${last}” cannot come right before the padding. The text may be changed or cut.`};
+  const bin = atob(t), bytes = new Uint8Array(bin.length);
+  for(let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  try { return {ok: new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(bytes)} }
+  catch { return {err: 'This is valid Base64, but the decoded bytes are not UTF-8 text.'} }
+}
+
+// ---------- Colour maths for tokens and the contrast checks ----------
+const parse = c => c[0] === '#' ? [1,3,5].map(i => parseInt(c.slice(i, i + 2), 16)).concat(1) : (m => [m[0], m[1], m[2], m[3] ?? 1])(c.match(/[\d.]+/g).map(Number));
+const over = (f, b) => [0,1,2].map(i => f[i] * f[3] + b[i] * (1 - f[3])).concat(1);
+const mix = (a, b, t) => [0,1,2].map(i => a[i] + (b[i] - a[i]) * t).concat(1);
+const hex = c => '#' + c.slice(0, 3).map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+const lum = c => { const [r,g,b] = c.slice(0, 3).map(v => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b };
+const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05) };
+
+function tokens(name, m, dev){
+  const c = {...THEMES[name][m]};
+  if(dev.border === 'raised'){
+    const a = parse(c.bctl), b = parse(c.tx), s = parse(c.surf);
+    let t = 0, x = a;
+    while(ratio(x, s) < 3 && t < 1){ t += .04; x = mix(a, b, t) }
+    c.bctl = hex(x);
+  }
+  c.sel = dev.sel === 'astryx' ? c.acm : dev.sel === 'pressed' ? c.prs : c.ac;
+  c.seltx = dev.sel === 'accent' ? c.onac : c.tx;
+  return c;
+}
+function paint(el, name, m, dev){
+  const T = THEMES[name], c = tokens(name, m, dev);
+  const font = dev.font === 'system' || T.f.startsWith('-') ? SYS : `'${T.f}', ${SYS}`;
+  const v = {ac:c.ac, acm:c.acm, onac:c.onac, body:c.body, surf:c.surf, line:c.line, bctl:c.bctl, berr:c.berr, tx:c.tx, tx2:c.tx2, txd:c.txd, terr:c.terr, hov:c.hov, prs:c.prs, neu:c.neu, errm:c.errm, sel:c.sel, 'sel-tx':c.seltx,
+    'r-el':T.r[0] + 'px', 'r-ct':T.r[1] + 'px', 'r-in':T.r[2] + 'px', 'h-sm':T.h[0] + 'px', 'h-md':T.h[1] + 'px', 'h-lg':T.h[2] + 'px', font, mono:MONO, fs:T.b[0] + 'px', lh:Math.round(T.b[0] * T.b[1]) + 'px'};
+  for(const k in v) el.style.setProperty('--' + k, v[k]);
+  el.dataset.mode = m; el.dataset.ring = dev.ring; el.style.colorScheme = m === 'd' ? 'dark' : 'light';
+}
+function checks(m){
+  const c = tokens(R.theme, m, R.dev), body = parse(c.body), surf = parse(c.surf);
+  return [
+    ['Selected row vs sidebar', ratio(over(parse(c.sel), body), body), 3],
+    ['Field border vs field', ratio(parse(c.bctl), surf), 3],
+    ['Focus cue on an invalid field', R.dev.ring === 'outer' ? ratio(parse(c.ac), surf) : ratio(over(parse(c.acm), surf), surf), 3],
+    ['Error border vs field', ratio(parse(c.berr), surf), 3],
+    ['Error text vs page', ratio(parse(c.terr), surf), 4.5],
+  ];
+}
+
+// ---------- Window templates. Each variant owns its layout; only fields and icons are shared. ----------
+const TA = (p, w) => w === 'in'
+  ? `<textarea id="${p}-in" data-in spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" aria-describedby="${p}-err"></textarea>`
+  : `<textarea id="${p}-out" data-out readonly></textarea>`;
+const KEYS = [['⌘B','Show or hide the sidebar'],['⌘E / ⌘D','Encode or decode'],['⌘↩','Copy the result']];
+const keys = () => `<dl class="keys">${KEYS.map(([k, d]) => `<div><dt>${kb(k)}</dt><dd>${d}</dd></div>`).join('')}</dl>`;
+const toggle = (label = 'Toggle sidebar') => `<button class="btn ghost icon" data-act="sb" aria-label="${label}" title="${label} (⌘B)">${ic('panel')}</button>`;
+const pal = (p, k) => `<div class="pal" data-pal="${k}"><div class="pal-in">${ic('search')}<input data-pq ${k === 'inline' ? 'data-autofocus' : ''} type="text" role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="${p}-${k}-l" aria-label="Search tools" placeholder="Search tools" autocomplete="off" spellcheck="false"></div><ul class="pal-list" role="listbox" id="${p}-${k}-l" data-pl aria-label="Tools"></ul><div class="pal-hint">${kb(`↑ ↓ to choose · ↩ to open · ${k === 'inline' ? '⌘K from anywhere' : 'esc to close'}`)}</div></div>`;
+const ACTS = [
+  {id:'enc', t:'Encode text to Base64', s:'Base64', k:'encode text base64 b64 convert'},
+  {id:'dec', t:'Decode Base64 to text', s:'Base64', k:'decode base64 b64 text convert'},
+  {id:'home', t:'Go to Home', s:'Box', k:'home start'},
+];
+
+const actsA = () => `<div class="acts" data-tool-only>
+      <div class="seg" role="radiogroup" aria-label="Direction"><button role="radio" data-dir="enc" title="Encode (⌘E)">Encode</button><button role="radio" data-dir="dec" title="Decode (⌘D)">Decode</button></div>
+      <button class="btn ghost" data-act="clear" aria-label="Clear" title="Clear">${ic('x')}<span class="bt">Clear</span></button>
+      <button class="btn pri" data-act="copy" aria-label="Copy result" title="Copy result (⌘↩)">${ic('copy')}<span class="bt" data-copy-lbl data-d="Copy result">Copy result</span></button>
+    </div>`;
+const homeA = () => `<div class="view" data-view="home"><div class="homeA">
+    <div class="mark">${ic('box')}</div>
+    <h2>Box</h2><p class="muted">Everyday tools, one click away.</p>
+    <div class="sec2">Tools</div>
+    <button class="trow" data-go="tool" data-autofocus><span class="tico">${ic('binary')}</span><span class="tx"><b>Base64 encode/decode</b><small>Convert text to Base64 and back</small></span><i class="dot" aria-hidden="true"></i>${ic('arrow')}</button>
+    <div class="sec2">Shortcuts</div>${keys()}
+  </div></div>`;
+const colA = p => `<div class="view" data-view="tool"><div class="col">
+    <div class="fld"><div class="lbl"><label for="${p}-in" data-in-lbl></label></div><div class="box" data-in-box>${TA(p, 'in')}</div><div class="err" id="${p}-err" data-err></div></div>
+    <div class="fld"><div class="lbl"><label for="${p}-out" data-out-lbl></label></div><div class="box ro">${TA(p, 'out')}</div></div>
+  </div></div>`;
+
+const tplA = p => `<div class="frame v-a">
+<aside class="sb" aria-label="Sidebar">
+  <div class="sb-top"><span class="brand">Box</span></div>
+  <nav class="nav" aria-label="Main">
+    <button class="row" data-go="home">${ic('home')}<span>Home</span></button>
+    <div class="sec">Tools</div>
+    <button class="row" data-go="tool">${ic('binary')}<span>Base64</span><i class="dot" aria-hidden="true"></i></button>
+  </nav>
+  <div class="sb-foot">Version 1.0.0</div>
+</aside>
+<div class="scrim" data-act="sb"></div>
+<section class="main">
+  <header class="hd">${toggle()}<h1 class="ttl" data-ttl></h1><span class="sp"></span>${actsA()}</header>
+  ${homeA()}
+  ${colA(p)}
+</section></div>`;
+
+// With one tool, Tools opens Base64 directly. Home hides the drawer.
+const tplD = p => `<div class="frame v-d">
+<nav class="rail" aria-label="Main">
+  <span class="logo" aria-hidden="true">${ic('box')}</span>
+  <button class="rbtn" data-go="home" aria-label="Home" title="Home">${ic('home')}</button>
+  <button class="rbtn" data-go="tool" aria-label="Tools" title="Tools">${ic('wrench')}</button>
+  <span class="rfoot" title="Version 1.0.0">1.0.0</span>
+</nav>
+<aside class="sb" aria-label="Tools">
+  <div class="dh">Tools</div>
+  <nav class="nav" aria-label="Tools">
+    <button class="row" data-go="tool">${ic('binary')}<span>Base64</span><i class="dot" aria-hidden="true"></i></button>
+  </nav>
+</aside>
+<div class="scrim" data-act="sb"></div>
+<section class="main">
+  <header class="hd"><span data-tool-only>${toggle('Toggle the Tools drawer')}</span><h1 class="ttl" data-ttl></h1><span class="sp"></span>${actsA()}</header>
+  ${homeA()}
+  ${colA(p)}
+</section></div>`;
+
+const tplB = p => `<div class="frame v-b">
+<aside class="sb" aria-label="Sidebar">
+  <div class="sb-top"><span class="brand">Box</span></div>
+  <button class="palbtn" data-act="pal">${ic('search')}<span>Open a tool</span><kbd>${kb('⌘K')}</kbd></button>
+  <nav class="nav" aria-label="Main">
+    <button class="row" data-go="home">${ic('home')}<span>Home</span></button>
+    <div class="sec">Tools</div>
+    <button class="row" data-go="tool">${ic('binary')}<span>Base64</span></button>
+  </nav>
+</aside>
+<div class="scrim" data-act="sb"></div>
+<section class="main">
+  <header class="hd">${toggle()}<h1 class="ttl" data-ttl></h1><span class="sp"></span>
+    <div class="acts" data-tool-only><button class="btn ghost" data-act="clear" aria-label="Clear">${ic('x')}<span class="bt">Clear</span></button></div>
+  </header>
+  <div class="view" data-view="home"><div class="homeB"><h2>What do you want to do?</h2>${pal(p, 'inline')}</div></div>
+  <div class="view" data-view="tool">
+    <div class="trans"><div class="lbl"><label for="${p}-out" data-out-lbl></label></div><div class="box ro">${TA(p, 'out')}</div></div>
+    <div class="dock">
+      <div class="banner" id="${p}-err" data-err></div>
+      <div class="box composer" data-in-box>
+        <label class="sr" for="${p}-in" data-in-lbl></label>${TA(p, 'in')}
+        <div class="ctool">
+          <button class="chip" data-act="flip" title="Switch direction (⌘E / ⌘D)">${ic('swap')}<span data-dir-lbl></span></button>
+          <span class="sp"></span>
+          <button class="btn pri" data-act="copy" aria-label="Copy result" title="Copy result (⌘↩)">${ic('copy')}<span data-copy-lbl data-d="Copy">Copy</span><kbd>${kb('⌘↩')}</kbd></button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="palov" hidden>${pal(p, 'ov')}</div>
+</section></div>`;
+
+const tplC = p => `<div class="frame v-c">
+<aside class="sb" aria-label="Sidebar">
+  <div class="sb-top"></div>
+  <nav class="nav" aria-label="Main">
+    <button class="row" data-go="home" title="Home">${ic('home')}<span class="rl">Home</span></button>
+    <div class="sep" role="separator"></div>
+    <button class="row" data-go="tool" title="Base64">${ic('binary')}<span class="rl">Base64</span></button>
+  </nav>
+</aside>
+<section class="main">
+  <header class="hd">${toggle('Toggle sidebar labels')}<h1 class="ttl" data-ttl></h1><span class="sp"></span><span class="muted" data-tool-only data-dir-lbl></span></header>
+  <div class="view" data-view="home"><div class="homeC">
+    <div class="tile big"><div class="th"><span class="tico">${ic('binary')}</span><span class="state" data-state></span></div><h3>Base64 encode/decode</h3><p class="muted">Convert text to Base64 and back.</p><div class="tf"><button class="btn pri" data-go="tool" data-autofocus>Open</button></div></div>
+    <div class="tile"><h3>Shortcuts</h3>${keys()}</div>
+    <div class="tile"><h3>About Box</h3><p class="muted">Version 1.0.0</p><p class="muted small">Update status goes here.</p></div>
+  </div></div>
+  <div class="view" data-view="tool"><div class="split">
+    <div class="pane">
+      <div class="ph"><label for="${p}-in" data-in-lbl></label><span class="sp"></span><button class="btn ghost sm" data-act="clear">Clear</button></div>
+      <div class="box" data-in-box>${TA(p, 'in')}</div>
+      <div class="err" id="${p}-err" data-err></div>
+    </div>
+    <div class="gut"><button class="swap" data-act="flip" aria-label="Switch direction. The input stays." title="Switch direction (⌘E / ⌘D)">${ic('swap')}</button></div>
+    <div class="pane">
+      <div class="ph"><label for="${p}-out" data-out-lbl></label><span class="sp"></span><button class="btn pri sm" data-act="copy" aria-label="Copy result" title="Copy result (⌘↩)">${ic('copy')}<span data-copy-lbl data-d="Copy">Copy</span></button></div>
+      <div class="box ro">${TA(p, 'out')}</div>
+    </div>
+  </div></div>
+</section></div>`;
+
+// ---------- One Box window. State lives in memory only, as the Base64 decision requires. ----------
+const blank = () => ({view:'home', dir:'enc', input:'', res:'', err:null, errShown:false, copied:false});
+let apps = [], last = null;
+
+class App {
+  constructor(i, st){
+    this.p = 'w' + i; this.st = st || blank(); this.st.copied = false;
+    this.el = document.createElement('div'); this.el.className = 'win';
+    this.el.addEventListener('click', e => this.onClick(e));
+    this.el.addEventListener('input', e => this.onInput(e));
+    this.el.addEventListener('keydown', e => this.onKey(e));
+    this.el.addEventListener('pointerdown', () => { last = this; this.unpin() }, true);
+    this.el.addEventListener('focusin', () => { last = this });
+    this.ro = new ResizeObserver(() => this.grow()); this.ro.observe(this.el);
+    this.build();
+  }
+  build(){
+    this.el.innerHTML = `<div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>${({a:tplA, b:tplB, c:tplC, d:tplD})[R.v](this.p)}<div class="sr" aria-live="polite" data-live></div>`;
+    this.frame = this.el.querySelector('.frame');
+    this.$in = this.el.querySelector('[data-in]'); this.$out = this.el.querySelector('[data-out]');
+    this.palIdx = 0;
+    this.el.querySelectorAll('.pal').forEach(p => this.renderPal(p));
+    this.sync();
+  }
+  sync(){
+    const st = this.st, enc = st.dir === 'enc', shown = !!(st.err && st.errShown), $$ = s => this.el.querySelectorAll(s);
+    this.frame.dataset.view = st.view;
+    $$('[data-view]').forEach(v => v.hidden = v.dataset.view !== st.view);
+    $$('nav [data-go]').forEach(r => r.dataset.go === st.view ? r.setAttribute('aria-current', 'page') : r.removeAttribute('aria-current'));
+    $$('[data-ttl]').forEach(t => t.textContent = st.view === 'home' ? 'Home' : 'Base64');
+    $$('[data-tool-only]').forEach(x => x.hidden = st.view !== 'tool');
+    $$('[data-dir]').forEach(b => { const on = b.dataset.dir === st.dir; b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1 });
+    $$('[data-in-lbl]').forEach(l => l.textContent = enc ? 'Text' : 'Base64');
+    $$('[data-out-lbl]').forEach(l => l.textContent = enc ? 'Base64' : 'Text');
+    $$('[data-dir-lbl]').forEach(l => l.textContent = enc ? 'Text → Base64' : 'Base64 → Text');
+    const i = this.$in, o = this.$out;
+    if(i.value !== st.input) i.value = st.input;
+    i.classList.toggle('mono', !enc); i.placeholder = enc ? 'Type or paste text' : 'Paste Base64';
+    i.setAttribute('aria-invalid', shown);
+    if(o.value !== st.res.replace(/\r\n?/g, '\n')) o.value = st.res;
+    o.classList.toggle('mono', enc); o.placeholder = 'The result appears here as you type.';
+    $$('[data-in-box]').forEach(b => b.classList.toggle('bad', shown));
+    $$('[data-err]').forEach(x => { x.replaceChildren(); if(shown){ x.innerHTML = ic('alert') + '<span></span>'; x.lastChild.textContent = st.err } });
+    $$('[data-act=copy]').forEach(b => b.disabled = !st.res);
+    $$('[data-copy-lbl]').forEach(l => l.textContent = st.copied ? 'Copied' : l.dataset.d);
+    $$('.dot').forEach(d => d.className = 'dot ' + (!st.input ? '' : shown ? 'bad' : 'on'));
+    $$('[data-state]').forEach(s => { s.textContent = !st.input ? 'Empty' : `${enc ? 'Encode' : 'Decode'} · ${shown ? 'error' : 'result ready'}`; s.className = 'state ' + (shown ? 'bad' : '') });
+    this.grow();
+  }
+  // Variant B's composer grows with its text, up to about a third of the window.
+  grow(){
+    if(R.v !== 'b' || !this.$in) return;
+    const i = this.$in; i.style.height = 'auto';
+    i.style.height = Math.min(i.scrollHeight + 2, Math.max(60, this.el.clientHeight * .36)) + 'px';
+  }
+  say(m){ const l = this.el.querySelector('[data-live]'); l.textContent = ''; setTimeout(() => l.textContent = m, 30) }
+  // Results show at once; errors wait for a pause in typing, except after a paste or a direction change.
+  convert(now){
+    const st = this.st; clearTimeout(this.t); st.copied = false;
+    const r = (st.dir === 'enc' ? encode : decode)(st.input);
+    if('ok' in r){ Object.assign(st, {res:r.ok, err:null, errShown:false}); return }
+    Object.assign(st, {res:'', err:r.err, errShown:now});
+    if(now) this.say(r.err);
+    else this.t = setTimeout(() => { st.errShown = true; this.sync(); this.say(st.err) }, 600);
+  }
+  go(v, {focus = true} = {}){
+    this.st.view = v; this.frame.classList.remove('sb-open'); this.closePal(false); this.sync();
+    if(focus) (v === 'tool' ? this.$in : this.el.querySelector('[data-view=home] [data-autofocus]'))?.focus({preventScroll:true});
+  }
+  setDir(d){ if(this.st.dir === d) return; this.st.dir = d; this.convert(true); this.sync() }
+  clear(){
+    clearTimeout(this.t); Object.assign(this.st, {input:'', res:'', err:null, errShown:false, copied:false});
+    this.sync(); this.$in.focus({preventScroll:true}); this.say('Cleared');
+  }
+  async copy(){
+    const s = this.st.res; if(!s) return;
+    let ok = true;
+    try { await navigator.clipboard.writeText(s) } catch { ok = legacyCopy(s) }
+    this.say(ok ? 'Result copied' : 'Copy failed. Select the result and press ⌘C.');
+    if(!ok) return;
+    this.st.copied = true; this.sync(); clearTimeout(this.ct);
+    this.ct = setTimeout(() => { this.st.copied = false; this.sync() }, 1500);
+  }
+  toggleSb(){
+    const f = this.frame;
+    if(R.v === 'c') f.classList.toggle('sb-wide');
+    else if(this.el.clientWidth < 640) f.classList.toggle('sb-open');
+    else f.classList.toggle('sb-off');
+  }
+  unpin(){ this.el.querySelectorAll('.pf').forEach(b => b.classList.remove('pf')) }
+  renderPal(p){
+    const q = p.querySelector('[data-pq]'), l = p.querySelector('[data-pl]'), s = q.value.trim().toLowerCase();
+    this.items = ACTS.filter(a => (p.dataset.pal === 'ov' || a.id !== 'home') && (!s || (a.t + ' ' + a.k).toLowerCase().includes(s)));
+    this.palIdx = Math.min(this.palIdx, Math.max(this.items.length - 1, 0));
+    l.innerHTML = this.items.length
+      ? this.items.map((a, i) => `<li role="option" id="${l.id}-${i}" data-pick="${a.id}" aria-selected="${i === this.palIdx}">${ic(a.id === 'home' ? 'home' : 'binary')}<span>${a.t}</span><small>${a.s}</small></li>`).join('')
+      : '<li class="none">No tool matches.</li>';
+    q.setAttribute('aria-activedescendant', this.items.length ? `${l.id}-${this.palIdx}` : '');
+  }
+  palOpen(){ const o = this.el.querySelector('.palov'); return !!o && !o.hidden }
+  openPal(){
+    if(R.v !== 'b') return;
+    if(this.st.view === 'home') return this.el.querySelector('[data-pal=inline] [data-pq]').focus();
+    const o = this.el.querySelector('.palov'), q = o.querySelector('[data-pq]');
+    this.back = document.activeElement; o.hidden = false; q.value = ''; this.palIdx = 0;
+    this.renderPal(o.querySelector('.pal')); q.focus();
+  }
+  closePal(restore = true){
+    if(!this.palOpen()) return;
+    this.el.querySelector('.palov').hidden = true;
+    if(restore) (this.back && this.el.contains(this.back) ? this.back : this.$in).focus({preventScroll:true});
+  }
+  pick(id){
+    if(id === 'home') return this.go('home');
+    if(this.st.dir !== id){ this.st.dir = id; this.convert(true) }
+    this.go('tool');
+  }
+  palKey(e){
+    const p = e.target.closest('.pal'), k = e.key;
+    this.renderPal(p);
+    if(k === 'ArrowDown' || k === 'ArrowUp'){
+      e.preventDefault(); const n = this.items.length; if(!n) return;
+      this.palIdx = (this.palIdx + (k === 'ArrowDown' ? 1 : -1) + n) % n; this.renderPal(p);
+    } else if(k === 'Enter'){ e.preventDefault(); const a = this.items[this.palIdx]; if(a) this.pick(a.id) }
+    else if(k === 'Escape' && p.dataset.pal === 'ov'){ e.preventDefault(); this.closePal() }
+    else if((e.metaKey || e.ctrlKey) && k.toLowerCase() === 'k'){ e.preventDefault(); this.closePal() }
+  }
+  onClick(e){
+    const t = e.target;
+    if(t.classList.contains('palov')) return this.closePal();
+    const g = t.closest('[data-go]'); if(g) return this.go(g.dataset.go);
+    const d = t.closest('[data-dir]'); if(d) return this.setDir(d.dataset.dir);
+    const o = t.closest('[data-pick]'); if(o) return this.pick(o.dataset.pick);
+    const a = t.closest('[data-act]'); if(!a) return;
+    ({copy:() => this.copy(), clear:() => this.clear(), flip:() => this.setDir(this.st.dir === 'enc' ? 'dec' : 'enc'), sb:() => this.toggleSb(), pal:() => this.openPal()})[a.dataset.act]?.();
+  }
+  onInput(e){
+    const t = e.target;
+    if(t.matches('[data-pq]')){ this.palIdx = 0; return this.renderPal(t.closest('.pal')) }
+    if(!t.matches('[data-in]')) return;
+    this.st.input = t.value; this.convert(/^insertFrom(Paste|Drop)/.test(e.inputType || '')); this.sync();
+  }
+  onKey(e){
+    const st = this.st, k = e.key, t = e.target;
+    if(t.matches?.('[data-pq]')) return this.palKey(e);
+    if((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey){
+      const tool = st.view === 'tool';
+      const run = {b:() => this.toggleSb(), k:() => this.openPal(), enter:() => tool && this.copy(), e:() => tool && this.setDir('enc'), d:() => tool && this.setDir('dec')}[k.toLowerCase()];
+      if(run){ e.preventDefault(); e.stopPropagation(); run() }
+      return;
+    }
+    if(k === 'Escape'){
+      if(this.palOpen()) return this.closePal();
+      if(this.frame.classList.contains('sb-open')) return this.frame.classList.remove('sb-open');
+    }
+    if(t.matches?.('[data-dir]') && /^Arrow/.test(k)){
+      e.preventDefault(); this.setDir(st.dir === 'enc' ? 'dec' : 'enc');
+      this.el.querySelector('[data-dir][aria-checked=true]').focus();
+    } else if(t.matches?.('nav [data-go]') && (k === 'ArrowDown' || k === 'ArrowUp')){
+      // Source-list behaviour: arrows move the selection without leaving the sidebar.
+      e.preventDefault();
+      const rows = [...t.closest('nav').querySelectorAll('[data-go]')], n = rows[(rows.indexOf(t) + (k === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length];
+      n.focus(); this.go(n.dataset.go, {focus:false});
+    }
+  }
+  scenario(s){
+    clearTimeout(this.t); this.closePal(false);
+    this.st = blank();
+    if(s !== 'fresh'){
+      Object.assign(this.st, {view:'tool', dir:s === 'err' ? 'dec' : 'enc', input:s === 'err' ? 'Q2Fmw6kK8J-Zgg==' : 'Café\n🙂'});
+      this.convert(true);
+    }
+    this.frame.classList.remove('sb-off', 'sb-open', 'sb-wide');
+    this.el.querySelectorAll('[data-pq]').forEach(q => q.value = '');
+    this.sync();
+    // Pin the focus look so both appearances can show it at once.
+    if(s === 'err') this.el.querySelector('[data-in-box]').classList.add('pf');
+  }
+}
+function legacyCopy(s){
+  const a = document.activeElement, t = document.createElement('textarea');
+  t.value = s; t.style.cssText = 'position:fixed;opacity:0'; document.body.append(t); t.select();
+  let ok = false; try { ok = document.execCommand('copy') } catch {}
+  t.remove(); a?.focus?.({preventScroll:true}); return ok;
+}
+
+// ---------- Prototype chrome ----------
+const $ = s => document.querySelector(s), stage = $('#stage');
+const sysDark = () => { const t = document.documentElement.dataset.theme; return t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches };
+const modes = () => R.appear === 'both' ? ['l', 'd'] : [R.appear === 'light' ? 'l' : R.appear === 'dark' ? 'd' : sysDark() ? 'd' : 'l'];
+function mount(){
+  const ms = modes();
+  if(apps.length !== ms.length){
+    const st = apps[0]?.st;
+    apps = ms.map((m, i) => new App(i, st && structuredClone(st)));
+    stage.replaceChildren(...apps.map(a => a.el));
+    stage.classList.toggle('both', ms.length > 1);
+  }
+  apps.forEach((a, i) => { a.mode = ms[i]; paint(a.el, R.theme, ms[i], R.dev); a.grow() });
+}
+function setV(k){ R.v = k; history.replaceState(null, '', '#variant-' + k); apps.forEach(a => a.build()); renderBar() }
+function cycle(d){ const i = VARS.findIndex(x => x.k === R.v); setV(VARS[(i + d + VARS.length) % VARS.length].k) }
+function renderBar(){
+  const v = VARS.find(x => x.k === R.v);
+  $('#vl').innerHTML = `${v.k.toUpperCase()} · ${v.n}<small>${v.d}</small>`;
+  $('#theme').value = R.theme;
+  document.querySelectorAll('#appear [data-a]').forEach(b => b.setAttribute('aria-pressed', b.dataset.a === R.appear));
+  document.querySelectorAll('[data-dev] button').forEach(b => b.setAttribute('aria-pressed', R.dev[b.parentElement.dataset.dev] === b.dataset.v));
+  const L = checks('l'), D = checks('d');
+  $('#cth').textContent = `Contrast in ${$('#theme').selectedOptions[0].text}`;
+  $('#ctb').innerHTML = L.map((r, i) => `<tr><td>${r[0]} <span class="tgt">target ${r[2]}:1</span></td>${[r, D[i]].map(x => `<td class="${x[1] >= x[2] ? 'ok' : 'no'}">${x[1].toFixed(2)}:1 ${x[1] >= x[2] ? 'pass' : 'fail'}</td>`).join('')}</tr>`).join('');
+}
+$('#prev').onclick = () => cycle(-1);
+$('#next').onclick = () => cycle(1);
+$('#theme').onchange = e => { R.theme = e.target.value; mount(); renderBar() };
+$('#appear').onclick = e => { const b = e.target.closest('[data-a]'); if(!b) return; R.appear = b.dataset.a; mount(); renderBar() };
+document.querySelectorAll('[data-scn]').forEach(b => b.onclick = () => {
+  apps.forEach(a => a.scenario(b.dataset.scn));
+  if(apps.length === 1 && b.dataset.scn !== 'fresh'){ const i = apps[0].$in; i.focus({preventScroll:true}); i.setSelectionRange(i.value.length, i.value.length) }
+});
+$('#panel').onclick = e => { const b = e.target.closest('[data-dev] button'); if(!b) return; R.dev[b.parentElement.dataset.dev] = b.dataset.v; mount(); renderBar() };
+$('#chk').onclick = () => { const p = $('#panel'); p.hidden = !p.hidden; $('#chk').setAttribute('aria-expanded', !p.hidden) };
+document.addEventListener('keydown', e => {
+  if(e.target.closest?.('.win')) return;
+  const typing = e.target.matches?.('input,textarea,select,[contenteditable],[contenteditable] *');
+  if(!typing && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')){ e.preventDefault(); return cycle(e.key === 'ArrowLeft' ? -1 : 1) }
+  if(e.key === 'Escape' && !$('#panel').hidden){ $('#panel').hidden = true; return $('#chk').setAttribute('aria-expanded', 'false') }
+  if(!typing) (apps.includes(last) ? last : apps[0])?.onKey(e);
+});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => R.appear === 'system' && mount());
+new MutationObserver(() => R.appear === 'system' && mount()).observe(document.documentElement, {attributes:true, attributeFilter:['data-theme']});
+addEventListener('hashchange', () => { const m = location.hash.match(/^#variant-([a-d])$/); if(m && m[1] !== R.v) setV(m[1]) });
+
+const start = d => {
+  if(d?.R){ Object.assign(R, d.R); R.dev = {...DEV, ...d.R.dev} }
+  if(!THEMES[R.theme]) R.theme = 'Neutral';
+  const m = location.hash.match(/^#variant-([a-d])$/); if(m) R.v = m[1];
+  mount(); renderBar();
+};
+const hot = window.claude?.hot;
+hot?.snapshot?.(() => ({R}));
+hot?.ready ? hot.ready(start) : start(hot?.data ?? {});
+}
+</script>
+</body>
+</html>
