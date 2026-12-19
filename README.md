@@ -31,7 +31,8 @@ the text in Box without a warning.
 
 If the new version does not open after a restart, Box reopens the previous
 version and tells you once above the installed version. Automatic checks then
-skip that release. **Check for Updates…** can still offer it.
+skip that release. **Check for Updates…** can still offer it. If no version
+opens, see [Reinstall an earlier version](#reinstall-an-earlier-version).
 
 If the download fails, two installs of the same update fail or you run Box
 from the disk image, click **Download Box X.Y.Z** above the installed version

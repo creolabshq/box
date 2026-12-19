@@ -31,8 +31,9 @@ const PINS: Option<(&str, &str)> = Some((env!("UPDATE_PUBLIC_KEY"), env!("APPLE_
 #[cfg(not(any(feature = "distribution", feature = "acceptance")))]
 const PINS: Option<(&str, &str)> = None;
 
-/// Set once Rune's helper waits for this process, so quitting doesn't hand off twice.
-static HANDED_OFF: AtomicBool = AtomicBool::new(false);
+/// Taken before a handoff starts and kept once Rune's helper waits for this process, so a quit
+/// during a restart can't start a second helper.
+static HANDING_OFF: AtomicBool = AtomicBool::new(false);
 
 /// The pinned trust, this executable and its update workspace.
 fn context() -> Result<(UpdaterConfig, PathBuf, PathBuf), Status> {
@@ -75,19 +76,23 @@ fn check(manual: bool) -> Status {
 
 /// Starts Rune's helper for the staged release. Box must exit once this returns `Ok`.
 fn install(relaunch: bool) -> Result<(), Status> {
-    let (config, exe, dir) = context()?;
-    stage::install(&config, &exe, &dir, relaunch).map_err(status)?;
-    HANDED_OFF.store(true, Ordering::Release);
-    Ok(())
+    if HANDING_OFF.swap(true, Ordering::AcqRel) {
+        return Err(Status::Unavailable);
+    }
+    let result = context().and_then(|(config, exe, dir)| {
+        stage::install(&config, &exe, &dir, relaunch).map_err(status)
+    });
+    if result.is_err() {
+        HANDING_OFF.store(false, Ordering::Release);
+    }
+    result
 }
 
 /// Runs last as Box quits, after its windows closed: a staged release replaces this copy
 /// without relaunching. Nothing checks that it opens, so the README explains manual recovery.
 /// A quit while a check or restart holds the update lock leaves the release for the next quit.
 pub fn install_on_quit() {
-    if !HANDED_OFF.load(Ordering::Acquire) {
-        let _ = install(false);
-    }
+    let _ = install(false);
 }
 
 /// When Box starts as Rune's update helper, swaps the bundles and exits before any interface.
