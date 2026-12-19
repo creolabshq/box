@@ -49,9 +49,10 @@ pub(super) fn check(
 
     let digest = release.digest();
     let version = &release.version;
-    if receipt::read_staged_receipt(dir)
-        .is_some_and(|r| r.version == *version && r.sha256 == digest)
-    {
+    let matching_receipt = || {
+        receipt::read_staged_receipt(dir).filter(|r| r.version == *version && r.sha256 == digest)
+    };
+    if matching_receipt().is_some() {
         // Adoption reruns the bundle ID, Developer ID, Gatekeeper and short version checks.
         if !platform
             .adopt_persisted_stage(version, &digest)
@@ -72,12 +73,18 @@ pub(super) fn check(
     }
 
     // Rune checks CFBundleShortVersionString. Box also sets CFBundleVersion to X.Y.Z.
-    let build = receipt::read_staged_receipt(dir)
+    let ready = matching_receipt()
         .and_then(|r| r.ready_dir(dir))
-        .and_then(|ready| bundle::find_app_bundle(&ready.join("unpacked")).ok())
+        .ok_or_else(|| UpdateError::verification("Missing staged app"))?;
+    let build = bundle::find_app_bundle(&ready.join("unpacked"))
+        .ok()
         .and_then(|app| bundle::read_plist_identity_with_key(&app, "CFBundleVersion").ok());
     if !build.is_some_and(|(id, build)| id == config.bundle_id && build == *version) {
         receipt::clear_staged_receipt(dir);
+        // Rune keeps stages from a live process. Only remove this release in our staging root.
+        if ready.parent() == Some(platform.stage_root().as_path()) {
+            let _ = fs::remove_dir_all(ready);
+        }
         return Err(UpdateError::verification("Unexpected staged version"));
     }
     Ok(Status::Ready(release.version))

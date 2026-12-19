@@ -63,7 +63,7 @@ impl Updates {
     }
 
     pub(super) fn finish(&mut self, status: Status, now: f64) {
-        if !matches!(status, Status::Rejected) {
+        if matches!(status, Status::Current | Status::Ready(_)) {
             self.failures = 0;
         }
         let delay = match status {
@@ -103,19 +103,22 @@ mod tests {
     }
 
     #[test]
-    fn verification_failures_stop_after_two_retries_until_a_manual_check() {
+    fn network_failures_do_not_reset_the_verification_retry_limit() {
         let mut updates = Updates::default();
-        for (now, next) in [(10., Some(3610.)), (3610., Some(18010.)), (18010., None)] {
+        for (now, result, next) in [
+            (10., Status::Rejected, Some(3610.)),
+            (3610., Status::Unavailable, Some(4210.)),
+            (4210., Status::Rejected, Some(18610.)),
+            (18610., Status::Download("0.0.3".into()), Some(22210.)),
+            (22210., Status::Rejected, None),
+        ] {
             assert!(updates.start(false));
             assert!(!updates.start(true));
-            updates.finish(Status::Rejected, now);
+            updates.finish(result, now);
             assert_eq!(updates.deadline(now), next);
         }
         assert!(updates.start(true));
-        updates.finish(Status::Rejected, 19000.);
-        assert_eq!(updates.deadline(19000.), Some(22600.));
-        assert!(updates.start(true));
-        updates.finish(Status::Download("0.0.3".into()), 19100.);
-        assert_eq!(updates.deadline(19100.), Some(22700.));
+        updates.finish(Status::Rejected, 23000.);
+        assert_eq!(updates.deadline(23000.), Some(26600.));
     }
 }
