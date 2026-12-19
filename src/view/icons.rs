@@ -34,6 +34,14 @@ glyph!(
 glyph!(X, r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#);
 glyph!(CHECK, r#"<path d="m5 12 4 4L19 6"/>"#);
 glyph!(
+    COMMAND,
+    r#"<path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/>"#
+);
+glyph!(
+    RETURN,
+    r#"<path d="m9 10-5 5 5 5"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>"#
+);
+glyph!(
     ALERT,
     r#"<circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/>"#
 );

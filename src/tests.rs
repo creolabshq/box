@@ -116,7 +116,10 @@ fn overlay_activation_focuses_input_and_dismissal_restores_the_prior_field() {
 fn appearance_follows_the_current_system_only_without_an_override() {
     use rune::{ColorScheme, prefs::Prefs};
     let mut app = open_tool();
-    let mut prefs = Prefs::memory();
+    let dir = std::env::temp_dir().join(format!("box-appearance-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("prefs.json");
+    let mut prefs = Prefs::at(&path);
     prefs.set("appearance", "Old theme").unwrap();
     app.state.appearance = Appearance::load(prefs);
     assert_eq!(app.state.appearance.choice, ColorScheme::System);
@@ -133,6 +136,10 @@ fn appearance_follows_the_current_system_only_without_an_override() {
             .find(|i| i.title() == name)
             .unwrap();
         app.update(|app, tx| assert!(item.invoke(app, tx)));
+        assert_eq!(
+            Appearance::load(Prefs::at(&path)).choice,
+            app.state.appearance.choice
+        );
         app.set_system_dark(system_dark);
         app.frame(0.);
         app.settle_all();
@@ -149,6 +156,7 @@ fn appearance_follows_the_current_system_only_without_an_override() {
         let copy = app.find_by_role("button", "Copy result").unwrap();
         assert_eq!(copy.fill, view::theme::neutral(dark).c.bg_accent);
     }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -203,6 +211,11 @@ fn drawer_docks_at_640_and_overlays_only_the_page_at_639() {
     click(&mut app, "toggle-drawer");
     assert_eq!(app.presented("input").unwrap().0[2], docked);
 
+    app.set_full_screen_top_inset(52.);
+    app.frame(0.);
+    assert!(app.presented("toggle-drawer").unwrap().0[1] >= 52.);
+    assert!(app.presented("drawer").unwrap().0[1] >= 52.);
+    app.set_full_screen_top_inset(0.);
     app.set_viewport((639., 440.), 1.);
     app.frame(0.);
     assert!(app.find("drawer").is_none());

@@ -4,8 +4,8 @@ pub mod theme;
 use crate::{BoxApp, Feedback, Page};
 use rune::edit::TextSubstitutions;
 use rune::{
-    ColorScheme, Cx, El, Icon, LiveRegion, ScrollSpec, Shadow, TextStyle, Tx, col, el, icon, row,
-    text, text_input,
+    Color, ColorScheme, Cx, El, Icon, LiveRegion, ScrollSpec, Shadow, TextStyle, Tx, col, el, icon,
+    row, text, text_input,
 };
 use rune_kit::Kit;
 use theme::{FOCUS, TITLE, neutral};
@@ -57,6 +57,7 @@ pub fn window(app: &BoxApp, cx: &mut Cx<BoxApp>) -> El {
     });
     let c = &k.c;
     let compact = cx.window_width() < DOCK_AT;
+    let top = cx.full_screen_top_inset();
     let docked = app.page == Page::Base64 && !compact && !app.drawer_collapsed;
     let content = match app.page {
         Page::Home => home(app, k).key("home-page"),
@@ -66,6 +67,8 @@ pub fn window(app: &BoxApp, cx: &mut Cx<BoxApp>) -> El {
         .key("window")
         .w_full()
         .h_full()
+        .pt(top)
+        .instant_changes()
         .fill(c.bg_base)
         .on_key_preview(BoxApp::shortcut)
         .child(rail(app, k).modal_exempt(true));
@@ -104,7 +107,7 @@ pub fn window(app: &BoxApp, cx: &mut Cx<BoxApp>) -> El {
             });
         window = window.child(
             el().key("scrim")
-                .pin(Some(RAIL), Some(0.), Some(0.), Some(0.))
+                .pin(Some(RAIL), Some(top), Some(0.), Some(0.))
                 .fill(c.scrim)
                 .clip_soft(0.)
                 // Resizing across the breakpoint also closes the overlay.
@@ -241,7 +244,7 @@ fn header(app: &BoxApp, k: &Kit, compact: bool, expanded: bool) -> El {
                 .expanded(expanded)
                 .help("Toggle Tools drawer (⌘B)")
                 .child(icon(&icons::PANEL, 16.).color(c.text_base))
-                .on_press(BoxApp::toggle_drawer)
+                .on_press(|app: &mut BoxApp, tx: &mut Tx| app.toggle_drawer(tx, tx.focus_visible()))
         }))
         .child(text(title).font(TITLE).color(c.text_base))
         .child(el().grow(1.));
@@ -330,6 +333,21 @@ fn home(app: &BoxApp, k: &Kit) -> El {
             .pt(14.)
             .pb(2.)
     };
+    let shortcut = |name, key: El, action| {
+        row()
+            .gap(16.)
+            .child(
+                row()
+                    .w(28.)
+                    .center_y()
+                    .gap(2.)
+                    .role("text")
+                    .label(name)
+                    .child(icon(&icons::COMMAND, 13.).color(c.text_base))
+                    .child(key.color(c.text_base).a11y_hidden()),
+            )
+            .child(text(action).font(k.ty.text_small).color(c.text_muted))
+    };
     let intro = col()
         .w_full()
         .max_w(520.)
@@ -351,23 +369,18 @@ fn home(app: &BoxApp, k: &Kit) -> El {
         .child(with_status(tool, app, k).child(icon(&icons::ARROW, 16.).color(c.text_muted)))
         .child(section("Shortcuts"))
         .child(
-            col().gap(4.).children(
-                [
-                    ("⌘B", "Show or hide the Tools drawer"),
-                    ("⌘↩", "Copy the result"),
-                ]
-                .map(|(keys, action)| {
-                    row()
-                        .gap(16.)
-                        .child(
-                            text(keys)
-                                .w(32.)
-                                .font(k.ty.text_small_medium)
-                                .color(c.text_base),
-                        )
-                        .child(text(action).font(k.ty.text_small).color(c.text_muted))
-                }),
-            ),
+            col()
+                .gap(4.)
+                .child(shortcut(
+                    "Command B",
+                    text("B").font(k.ty.text_small_medium),
+                    "Show or hide the Tools drawer",
+                ))
+                .child(shortcut(
+                    "Command Return",
+                    icon(&icons::RETURN, 13.),
+                    "Copy the result",
+                )),
         );
     col().grow(1.).w_full().center().child(intro)
 }
@@ -438,14 +451,13 @@ fn field(
     } else if focused {
         border = c.border_focus;
     }
+    // Keep the focus or hover ring inside the border, even when the field is invalid.
     let mut viewport = col()
         .w_full()
         .grow(1.)
         .min_h(0.)
-        .padding(8.)
-        .radius(k.radius.md)
-        .fill(fill)
-        .border(1., border)
+        .padding(7.)
+        .radius(k.radius.md - 1.)
         .scroll(ScrollSpec::default())
         .child(
             input
@@ -458,12 +470,11 @@ fn field(
                 .color(c.text_base),
         );
     if focused {
-        viewport = viewport.box_shadow(Shadow {
-            spread: 2.,
-            color: c.surface_weak,
-            inset: true,
-            ..Shadow::default()
-        });
+        viewport = viewport.border(2., c.surface_weak);
+    } else {
+        viewport = viewport
+            .border(2., Color::TRANSPARENT)
+            .group_border(c.border_base.alpha(0.3));
     }
     col()
         .w_full()
@@ -471,7 +482,18 @@ fn field(
         .min_h(0.)
         .gap(6.)
         .child(text(label).font(k.ty.body_medium).color(c.text_base))
-        .child(viewport)
+        .child(
+            col()
+                .w_full()
+                .grow(1.)
+                .min_h(0.)
+                .padding(1.)
+                .radius(k.radius.md)
+                .fill(fill)
+                .border(1., border)
+                .hover_group_pointer()
+                .child(viewport),
+        )
         .children(error.map(|message| {
             row()
                 .key("input-error")

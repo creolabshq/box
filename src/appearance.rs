@@ -51,10 +51,12 @@ impl BoxApp {
             .checked(choice == self.appearance.choice)
         });
         [
-            MenuItem::new("Toggle Tools Drawer", Self::toggle_drawer)
-                .key_equivalent("mod+b".parse().unwrap())
-                .enabled(self.page == Page::Base64)
-                .menu("View"),
+            MenuItem::new("Toggle Tools Drawer", |app: &mut Self, tx| {
+                app.toggle_drawer(tx, true)
+            })
+            .key_equivalent("mod+b".parse().unwrap())
+            .enabled(self.page == Page::Base64)
+            .menu("View"),
             MenuItem::submenu("Appearance", choices).menu("View"),
         ]
     }

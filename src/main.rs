@@ -77,7 +77,7 @@ impl BoxApp {
         tx.focus("input", false);
     }
 
-    fn toggle_drawer(&mut self, tx: &mut Tx) {
+    fn toggle_drawer(&mut self, tx: &mut Tx, keyboard: bool) {
         if self.page == Page::Home {
             return;
         }
@@ -85,6 +85,9 @@ impl BoxApp {
         tx.read_layout("window", move |app: &mut Self, rect, tx| {
             if rect.is_some_and(|[_, _, width, _]| width < view::DOCK_AT) {
                 app.overlay_return = app.overlay_return.is_none().then_some(trigger);
+                if app.overlay_return.is_some() {
+                    tx.focus("drawer-base64", keyboard);
+                }
             } else {
                 app.drawer_collapsed = !app.drawer_collapsed;
             }
@@ -175,7 +178,7 @@ impl BoxApp {
             return false;
         }
         if TOGGLE_DRAWER.matches_tx(event, tx) {
-            self.toggle_drawer(tx);
+            self.toggle_drawer(tx, true);
         } else if COPY_RESULT.matches(event) {
             self.copy(tx);
         } else {
