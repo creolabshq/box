@@ -1,0 +1,18 @@
+[package]
+name = "box-app"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+[features]
+distribution = []
+
+[dependencies]
+rune-base64 = { git = "https://github.com/anomalyco/rune", rev = "76a20d06238f66ee9251c3a369fa5b54dc1e0a2e" }
+rune-objc = { git = "https://github.com/anomalyco/rune", rev = "76a20d06238f66ee9251c3a369fa5b54dc1e0a2e", features = ["app-kit", "foundation"] }
+
+[dependencies.rune]
+git = "https://github.com/anomalyco/rune"
+rev = "76a20d06238f66ee9251c3a369fa5b54dc1e0a2e"
+default-features = false
+features = ["accessibility", "embedded-sans", "icons", "macos-standard-menus", "metal-backend", "png", "text-edit"]
