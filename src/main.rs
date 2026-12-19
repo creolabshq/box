@@ -27,6 +27,7 @@ enum Page {
 
 const COPY_TIMER: WakeKey = WakeKey::new(1);
 const COPY_RESULT: Chord = Chord::new(ChordKey::Enter).with(ChordMod::Primary);
+const YANK: Chord = Chord::new(ChordKey::Char('y')).with(ChordMod::Ctrl);
 
 #[derive(Default)]
 enum Feedback {

@@ -96,6 +96,38 @@ fn copy_waits_for_the_clipboard_and_restarts_feedback_on_each_success() {
 }
 
 #[test]
+fn clear_prevents_control_y_from_restoring_deleted_text() {
+    use rune::edit::{EditCmd, KeyCommands};
+    let mut app = open_tool();
+    app.paste("private");
+    app.frame(0.);
+    app.core_mut().queue_edit_commands(KeyCommands {
+        cmds: vec![EditCmd::DeleteWordBackward],
+        from_selector: true,
+    });
+    app.frame(0.);
+    assert!(app.state.input.text.is_empty());
+    click(&mut app, "clear");
+
+    // macOS supplies a yank: selector along with the Control-Y keystroke.
+    let (core, mut driver) = app.split_mut();
+    core.route_key_with_commands(
+        &mut driver,
+        &KeyEvent {
+            key: Key::Text("y".into()),
+            mods: Mods::CTRL,
+        },
+        false,
+        &KeyCommands {
+            cmds: vec![EditCmd::Yank],
+            from_selector: true,
+        },
+        &mut Tx::default(),
+    );
+    assert!(app.state.input.text.is_empty());
+}
+
+#[test]
 fn clear_discards_undo_pending_work_and_late_copy_feedback() {
     let mut app = open_tool();
     app.paste("first");

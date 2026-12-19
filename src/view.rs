@@ -243,6 +243,8 @@ fn editor(app: &BoxApp, c: &Neutral) -> El {
         .return_inserts_newline(true)
         .autocorrect(false)
         .text_substitutions(TextSubstitutions::NONE)
+        // Rune keeps deleted words and lines outside the editor, across Clear.
+        .on_input_key(|_: &mut BoxApp, event, tx| crate::YANK.matches_tx(event, tx))
         .on_input_paste(BoxApp::paste)
         .on_input_change(BoxApp::edited);
     let result = text_input(&app.result, TextStyle::new(13., 400.).lh(20.).mono())

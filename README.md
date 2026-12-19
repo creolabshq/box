@@ -1,8 +1,8 @@
 # Box
 
 Box Dev encodes text as standard Base64 on an Apple Silicon Mac running
-macOS 15 or later. Conversion stays on the Mac. The app keeps the text
-in memory until you clear it or close the window. It makes no update requests.
+macOS 15 or later. Conversion stays on the Mac. Box Dev saves no conversion
+history and makes no update requests.
 
 ## Build and open Box Dev
 
@@ -22,6 +22,10 @@ On Home, choose **Base64** or click **Tools**. Type or paste into **Text**.
 Use **Copy result** or ⌘↩ to copy the full result. You can also select
 text in either field and press ⌘C. **Clear** discards the session and its
 undo history. It leaves the clipboard unchanged.
+
+Rune keeps the last word or line deleted with shortcuts such as ⌥⌫ or ⌃K
+in a separate buffer in memory. Box disables ⌃Y in the input because Clear
+cannot erase that buffer. Quit Box Dev to discard it.
 
 ## Check the build
 
