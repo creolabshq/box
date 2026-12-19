@@ -23,10 +23,42 @@ Box checks GitHub Releases in the background. To check now, choose
 **Box › Check for Updates…**. Box downloads and verifies newer releases
 without sending any text or conversion results to GitHub.
 
-If the download fails or you run Box from the disk image, click
-**Download Box X.Y.Z** above the installed version to download the installer
-in your browser.
+When an update is ready, **Box X.Y.Z is ready — Restart to update** shows
+above the installed version. Click it to install the update and reopen Box.
+If you keep working, Box installs the update when you quit. Closing the
+window does not install it. Restarting, quitting and closing the window clear
+the text in Box without a warning.
+
+If the new version does not open after a restart, Box reopens the previous
+version and tells you once above the installed version. Automatic checks then
+skip that release. **Check for Updates…** can still offer it. If no version
+opens, see [Reinstall an earlier version](#reinstall-an-earlier-version).
+
+If the download fails, two installs of the same update fail or you run Box
+from the disk image, click **Download Box X.Y.Z** above the installed version
+to download the installer in your browser.
 You can keep working offline.
+
+### Reinstall an earlier version
+
+Box does not check that an update installed on quit opens, and it cannot undo
+that update. Reinstall Box from a disk image if
+
+- Box does not open after an update installed on quit,
+- Box is missing from Applications, or
+- an update stopped and Box in Applications does not open.
+
+1. Open [Box releases](https://github.com/creolabshq/box/releases) and find
+   the last version that worked for you.
+2. Under **Assets**, download `Box-mac-arm64.dmg`. The link for version X.Y.Z is
+   `https://github.com/creolabshq/box/releases/download/vX.Y.Z/Box-mac-arm64.dmg`.
+3. Open the disk image and drag **Box** onto **Applications**. If macOS asks,
+   click **Replace**.
+
+Box can offer the same update again. Click **Restart to update** before you
+quit: if the update does not open, Box reopens the earlier version and stops
+offering that release automatically. If you quit first, Box installs the
+update again without that check.
 
 ## Build and open Box Dev
 

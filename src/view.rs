@@ -155,7 +155,7 @@ fn rail(app: &BoxApp, k: &Kit) -> El {
             .help(name)
             .child(icon(glyph, 18.).color(if selected { c.text_base } else { c.text_muted }))
     };
-    let mut rail = col()
+    let rail = col()
         .w(RAIL)
         .h_full()
         .items_center()
@@ -189,32 +189,59 @@ fn rail(app: &BoxApp, k: &Kit) -> El {
                 ),
         )
         .child(el().grow(1.));
-    if let Some(version) = app.updates.as_ref().and_then(|u| u.download()) {
-        let label = format!("Download Box {version}");
-        rail = rail.child(
-            button(k, "download", &label)
-                .w(64.)
-                .py(6.)
-                .mb(8.)
-                .fill(c.bg_button_neutral)
-                .help(&label)
-                .on_press(BoxApp::download_installer)
-                .child(
-                    text(label)
-                        .w(60.)
-                        .wrap_anywhere()
-                        .align(rune::Align::Center)
-                        .font(k.ty.small_medium)
-                        .color(c.text_base)
-                        .a11y_hidden(),
-                ),
-        );
-    }
-    rail.child(
+    rail.children(update_slot(app, k)).child(
         text(env!("CARGO_PKG_VERSION"))
             .font(k.ty.small)
             .color(c.text_muted),
     )
+}
+
+/// Above the version: the staged release's restart, else the installer link, else the one-time
+/// rollback notice. Labels wrap inside the rail, so the drawer never hides or widens them.
+fn update_slot(app: &BoxApp, k: &Kit) -> Option<El> {
+    let c = &k.c;
+    let updates = app.updates.as_ref()?;
+    let action = |key, label: String, fill, color| {
+        button(k, key, &label)
+            .w(64.)
+            .py(6.)
+            .mb(8.)
+            .fill(fill)
+            .help(&label)
+            .child(
+                text(label)
+                    .w(60.)
+                    .wrap_anywhere()
+                    .align(rune::Align::Center)
+                    .font(k.ty.small_medium)
+                    .color(color)
+                    .a11y_hidden(),
+            )
+    };
+    if let Some((version, busy)) = updates.ready() {
+        let label = format!("Box {version} is ready — Restart to update");
+        let restart = action("restart", label, c.bg_accent, c.submit_fg)
+            .disabled(busy)
+            .on_press(BoxApp::restart);
+        return Some(k.disabled_dim(restart, busy));
+    }
+    if let Some(version) = updates.download() {
+        let label = format!("Download Box {version}");
+        return Some(
+            action("download", label, c.bg_button_neutral, c.text_base)
+                .on_press(BoxApp::download_installer),
+        );
+    }
+    let notice = text(updates.notice()?)
+        .key("update-notice")
+        .w(60.)
+        .mb(8.)
+        .wrap_anywhere()
+        .align(rune::Align::Center)
+        .font(k.ty.small)
+        .color(c.text_muted)
+        .live_region(LiveRegion::Polite);
+    Some(notice)
 }
 
 fn drawer(app: &BoxApp, k: &Kit, inset: f32) -> El {

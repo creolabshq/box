@@ -170,15 +170,8 @@ APPLE_TEAM_ID="$(gh variable get APPLE_TEAM_ID -R "$repo")" \
   cargo test --locked --release --features acceptance stage_box_dev_release -- --ignored
 ```
 
-### Check the first installation
+### Accept installation, updates and recovery
 
-Use a clean Apple Silicon virtual machine with macOS 15 or 26 and no developer tools.
-
-1. In Safari, open
-   `https://github.com/creolabshq/box-release-test/releases/latest/download/Box-mac-arm64.dmg`.
-2. Open the downloaded DMG and drag **Box Dev** onto **Applications**.
-3. Open Box Dev from Applications. Expect only the standard macOS confirmation for an app
-   downloaded from the internet.
-4. Check that Home opens. Check that **Box Dev › About Box Dev** and the bottom of the rail
-   show the released version.
-5. Quit Box Dev and open the copy in the DMG window. It must open too.
+Follow [Accept Box Dev updates](acceptance.md) on a clean Apple Silicon virtual machine
+without developer tools. It installs 0.0.2 from Safari, updates it to 0.0.3 and checks
+each fallback and recovery case.

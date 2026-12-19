@@ -31,3 +31,9 @@ codesign --verify --deep --strict --verbose=2 "$app"
 codesign --display --verbose=2 "$app" 2>&1 | grep -E '^CodeDirectory .*flags=.*[(,]runtime[,)]'
 entitlements=$(codesign --display --entitlements - "$app")
 [ -z "$entitlements" ]
+
+# Only acceptance builds of Box Dev read these test switches.
+if [ "$id" = com.joancaron.box ] && grep -q -e RUNE_UPDATE_FAULT_PLAN -e BOX_EXIT_BEFORE_FRAME "$binary"; then
+    echo "Box contains acceptance test switches" >&2
+    exit 1
+fi

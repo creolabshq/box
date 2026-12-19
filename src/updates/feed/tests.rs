@@ -175,7 +175,7 @@ fn a_failed_rollout_bucket_write_keeps_its_io_error() {
     let before = store.load().unwrap();
     assert!(before.rollout_bucket.is_none());
     let transport = Arc::new(ReadOnly(dir.clone(), manifest));
-    let result = stage::check(&installed(), &exe, &dir, transport);
+    let result = stage::check(&installed(), &exe, &dir, transport, true);
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(store.load().unwrap(), before);
     assert_eq!(fs::read(exe).unwrap(), b"installed");
@@ -209,7 +209,7 @@ fn unavailable_or_interrupted_downloads_differ_from_tampering_and_leave_no_zip()
     let exe = stage::test_install(&root, "0.0.2");
     let dir = root.join("Updates");
     let check = |source| {
-        let result = stage::check(&installed(), &exe, &dir, Arc::new(source));
+        let result = stage::check(&installed(), &exe, &dir, Arc::new(source), true);
         assert!(
             fs::read_dir(&dir)
                 .unwrap()
@@ -226,5 +226,71 @@ fn unavailable_or_interrupted_downloads_differ_from_tampering_and_leave_no_zip()
             matches!(check(source), Err(e) if matches!(e.kind(), UpdateErrorKind::Verification(_)))
         );
     }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_release_that_could_not_start_waits_for_a_manual_check_and_two_failed_swaps_offer_the_dmg() {
+    use crate::updates::{schedule::Status, stage};
+    use rune_update::{macos::receipt, store::ApplyFailureKind};
+    use std::{
+        fs,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
+
+    // Answers the manifest and counts attempts to download the ZIP, which all fail.
+    struct Zips(AtomicUsize);
+    impl Transport for Zips {
+        fn get(&self, req: &HttpRequest) -> Result<HttpResponse, TransportError> {
+            if req.url.ends_with("/latest.json") {
+                return signed(&release("0.0.3", 3)).get(req);
+            }
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(HttpResponse {
+                status: 404,
+                headers: vec![],
+                body: Box::new(&b""[..]),
+            })
+        }
+    }
+
+    let root = std::env::temp_dir().join(format!("box-failed-{}", std::process::id()));
+    let exe = stage::test_install(&root, "0.0.2");
+    let dir = root.join("Updates");
+    let digest = sha256_checksum(b"zip").to_hex();
+    // What Rune's helper leaves behind once Box has exited.
+    let fail = |kind| {
+        receipt::record_apply_failure_classified(&dir, "0.0.3", Some(&digest), kind, "failed");
+        stage::recover(&dir, "0.0.2").unwrap().map(|f| f.kind)
+    };
+    let check = |manual: bool| {
+        let zips = Arc::new(Zips(AtomicUsize::new(0)));
+        let status = stage::check(&installed(), &exe, &dir, zips.clone(), !manual).unwrap();
+        let version = match status {
+            Status::Current => None,
+            Status::Download(version) => Some(version),
+            _ => panic!("unexpected status"),
+        };
+        (version, zips.0.load(Ordering::SeqCst) > 0)
+    };
+    let downloaded = (Some("0.0.3".to_owned()), true);
+    assert_eq!(
+        fail(ApplyFailureKind::ReplacementCrashed),
+        Some(ApplyFailureKind::ReplacementCrashed)
+    );
+    assert!(stage::recover(&dir, "0.0.2").unwrap().is_none());
+    assert_eq!(check(false), (None, false));
+    assert_eq!(check(true), downloaded);
+
+    fail(ApplyFailureKind::MechanismBlocked);
+    assert_eq!(check(false), downloaded);
+    fail(ApplyFailureKind::MechanismBlocked);
+    for manual in [false, true] {
+        assert_eq!(check(manual), (Some("0.0.3".to_owned()), false));
+    }
+    assert_eq!(fs::read(exe).unwrap(), b"installed");
     fs::remove_dir_all(root).unwrap();
 }

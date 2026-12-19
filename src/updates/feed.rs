@@ -44,7 +44,7 @@ fn invalid() -> UpdateError {
     UpdateError::verification("Invalid Box release")
 }
 
-fn sequence(version: &str) -> Result<u64, UpdateError> {
+pub(super) fn sequence(version: &str) -> Result<u64, UpdateError> {
     let mut parts = version.split('.');
     let mut next = || parts.next()?.parse::<u64>().ok();
     let (Some(major), Some(minor), Some(patch)) = (next(), next(), next()) else {
