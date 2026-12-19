@@ -2,8 +2,10 @@
 
 The [Release workflow](../.github/workflows/release.yml) publishes one version of Box from
 `main`. It makes the installer and the update from the same signed app. In `creolabshq/box`
-it releases **Box**. In any other repository it releases **Box Dev** with that repository's
-own update key. Use `creolabshq/box-release-test` to rehearse.
+it releases **Box**. In `creolabshq/box-release-test` it builds **Box Dev** for acceptance
+tests. Both builds embed the repository's `UPDATE_PUBLIC_KEY` and `APPLE_TEAM_ID` and
+check only that repository's stable feed. Local builds and builds from other repositories
+produce **Box Dev** with updates off.
 
 ## What the workflow does
 
@@ -144,6 +146,21 @@ take part. Box releases and installed copies of Box stay unchanged.
    point into the test repository.
 3. To republish a version for a rejection test, delete the release and its tag:
    `gh release delete v0.0.3 --cleanup-tag -R creolabshq/box-release-test`.
+
+### Check a signed update on a development Mac
+
+Once a signed test release is available, run this from the repository root on Apple Silicon.
+The test uses a temporary Box Dev bundle with version 0.0.0. It checks the installer
+fallback on a read-only bundle, then downloads and stages the latest test release.
+It verifies the app with Gatekeeper, reuses it and checks that changing the trusted
+team prevents reuse. Neither app runs during the test.
+
+```sh
+repo=creolabshq/box-release-test
+UPDATE_PUBLIC_KEY="$(gh variable get UPDATE_PUBLIC_KEY -R "$repo")" \
+APPLE_TEAM_ID="$(gh variable get APPLE_TEAM_ID -R "$repo")" \
+  cargo test --locked --release --features acceptance stage_box_dev_release -- --ignored
+```
 
 ### Check the first installation
 

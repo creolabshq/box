@@ -63,9 +63,9 @@ impl BoxApp {
 
     pub fn refresh_menu(&self) {
         if let Some(handle) = &self.handle
-            && let Err(error) = handle.set_menu(self.view_menu())
+            && let Err(error) = handle.set_menu(self.menu())
         {
-            eprintln!("Couldn’t update the View menu: {error}");
+            eprintln!("Couldn’t update the menus: {error}");
         }
     }
 }

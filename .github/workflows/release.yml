@@ -1,8 +1,7 @@
 name: Release
 
 # Builds, signs, notarizes and publishes one version from main. In creolabshq/box it releases
-# Box. In any other repository, such as the mutable creolabshq/box-release-test, it rehearses
-# the same steps with Box Dev and that repository's own keys. See docs/releasing.md.
+# Box. Only creolabshq/box-release-test enables updates in Box Dev. See docs/releasing.md.
 
 on:
   workflow_dispatch:
@@ -54,6 +53,8 @@ jobs:
         run: |
           if [ "$GITHUB_REPOSITORY" = creolabshq/box ]; then
             printf 'edition=distribution\napp=Box\n'
+          elif [ "$GITHUB_REPOSITORY" = creolabshq/box-release-test ]; then
+            printf 'edition=acceptance\napp=Box Dev\n'
           else
             printf 'edition=dev\napp=Box Dev\n'
           fi | tee -a "$GITHUB_OUTPUT"
@@ -61,6 +62,8 @@ jobs:
         env:
           APP: ${{ steps.edition.outputs.app }}
           EDITION: ${{ steps.edition.outputs.edition }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           # The bundle, About Box and the rail all take their version from Cargo.toml.
