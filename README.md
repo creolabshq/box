@@ -54,6 +54,7 @@ to discard the buffer.
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --release
+scripts/test-next-version
 scripts/bundle
 scripts/check-bundle
 ```

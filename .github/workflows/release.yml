@@ -74,7 +74,7 @@ jobs:
           # Sign with the Rune revision the app is built from. The verifier uses the same checks.
           rev=$(grep -o 'anomalyco/rune?rev=[0-9a-f]*' Cargo.lock | sort -u | cut -d = -f 2)
           cargo install --locked --git https://github.com/anomalyco/rune --rev "$rev" \
-            rune-update --features manifest-sign --bin rune-update-sign --root target/tools
+            rune-update --no-default-features --features manifest-sign --bin rune-update-sign --root target/tools
           cargo build --locked --release --example verify-manifest
       - name: Archive the build
         id: archive
@@ -169,7 +169,12 @@ jobs:
           ditto -c -k --keepParent "$APP.app" dist/Box-mac-arm64.zip
           ditto "$APP.app" "installer/$APP.app"
           ln -s /Applications installer/Applications
-          hdiutil create -volname "$APP" -srcfolder installer -format UDZO dist/Box-mac-arm64.dmg
+          # hdiutil sometimes reports a busy resource on hosted runners. Retry before giving up.
+          for attempt in 1 2 3; do
+            hdiutil create -ov -volname "$APP" -srcfolder installer -format UDZO dist/Box-mac-arm64.dmg && break
+            [ "$attempt" -lt 3 ]
+            sleep 10
+          done
           sign dist/Box-mac-arm64.dmg
           notarize dist/Box-mac-arm64.dmg
           xcrun stapler staple dist/Box-mac-arm64.dmg
@@ -194,6 +199,8 @@ jobs:
           name: release
           path: dist/
           if-no-files-found: error
+          # Signed files that never reach a release must not stay downloadable from the run.
+          retention-days: 1
 
   check:
     needs: [build, sign]
@@ -316,7 +323,7 @@ jobs:
           # The installer and manifest links that never change must now lead to this release.
           for file in Box-mac-arm64.dmg latest.json; do
             for attempt in 1 2 3 4 5 6; do
-              location=$(curl -fsS -o /dev/null -w '%{redirect_url}' "$LATEST_URL/$file")
+              location=$(curl -sS -o /dev/null -w '%{redirect_url}' "$LATEST_URL/$file" || true)
               [ "$location" = "$DOWNLOAD_URL/$file" ] && continue 2
               sleep 10
             done

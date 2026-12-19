@@ -13,7 +13,7 @@ cd "$1"
 dmg=Box-mac-arm64.dmg
 zip=Box-mac-arm64.zip
 work=$(mktemp -d)
-trap 'hdiutil detach -quiet "$work/dmg" 2>/dev/null || true; rm -rf "$work"' EXIT
+trap 'hdiutil detach -quiet "$work/dmg" 2>/dev/null || true; rm -rf "$work" || true' EXIT
 
 # macOS ships Bash 3.2, where a false [[ ... ]] does not trigger errexit.
 [ "$(awk '{ print $2 }' SHA256SUMS | paste -sd ' ' -)" = "$dmg $zip latest.json" ]
@@ -51,6 +51,7 @@ hdiutil attach -quiet -nobrowse -noautoopen -readonly -mountpoint "$work/dmg" "$
 [ "$(cd "$work/dmg" && echo *)" = "Applications $APP.app" ]
 [ "$(readlink "$work/dmg/Applications")" = /Applications ]
 diff -r "$work/zip/$APP.app" "$work/dmg/$APP.app"
+codesign --verify --strict --verbose=2 "$work/dmg/$APP.app"
 
 app="$work/zip/$APP.app"
 "$scripts/check-bundle" "$app"

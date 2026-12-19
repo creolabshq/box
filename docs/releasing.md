@@ -89,7 +89,7 @@ From the repository root, build Rune's signing tool from the Rune revision the a
 ```sh
 cargo install --locked --git https://github.com/anomalyco/rune \
   --rev "$(grep -o 'anomalyco/rune?rev=[0-9a-f]*' Cargo.lock | sort -u | cut -d = -f 2)" \
-  rune-update --features manifest-sign --bin rune-update-sign
+  rune-update --no-default-features --features manifest-sign --bin rune-update-sign
 ```
 
 Then create the key in a folder outside the repository:
