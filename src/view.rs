@@ -1,11 +1,12 @@
 mod icons;
 pub mod theme;
 
+use crate::conversion::{Direction, Error};
 use crate::{BoxApp, Feedback, Page};
 use rune::edit::TextSubstitutions;
 use rune::{
-    Color, ColorScheme, Cx, El, Icon, LiveRegion, ScrollSpec, Shadow, TextStyle, Tx, col, el, icon,
-    row, text, text_input,
+    Color, ColorScheme, Cx, El, FocusGroupAxis, Icon, LiveRegion, ScrollSpec, Shadow, TextStyle,
+    Tx, col, el, icon, row, text, text_input,
 };
 use rune_kit::Kit;
 use theme::{FOCUS, TITLE, neutral};
@@ -49,6 +50,33 @@ fn mark(k: &Kit, size: f32, radius: f32) -> El {
         .a11y_hidden()
 }
 
+/// What a conversion error tells the user, without quoting the input.
+pub fn explain(error: Error) -> &'static str {
+    match error {
+        Error::InvalidCharacter => {
+            "This is not standard Base64. Use only A–Z, a–z, 0–9, + and /. Box ignores spaces, tabs and line breaks, but not other space characters or URL-safe - and _."
+        }
+        Error::InvalidLength => {
+            "The Base64 has the wrong length. Characters are missing or there are too many."
+        }
+        Error::InvalidPadding => {
+            "The = padding is missing or wrong. The Base64 can end with = or ==, and nothing can follow."
+        }
+        Error::UnusedBits => {
+            "The last character before the padding is not valid. The Base64 may be changed or cut."
+        }
+        Error::InvalidUtf8 => "This is valid Base64, but the decoded bytes are not UTF-8 text.",
+        Error::OutOfMemory => "Not enough memory to convert this text.",
+    }
+}
+
+fn shown_error(app: &BoxApp) -> Option<Error> {
+    match app.feedback {
+        Feedback::Failed { error, .. } => Some(error),
+        _ => None,
+    }
+}
+
 pub fn window(app: &BoxApp, cx: &mut Cx<BoxApp>) -> El {
     let k = neutral(match app.appearance.choice {
         ColorScheme::System => cx.system_dark(),
@@ -56,10 +84,12 @@ pub fn window(app: &BoxApp, cx: &mut Cx<BoxApp>) -> El {
         ColorScheme::Dark => true,
     });
     let c = &k.c;
-    let compact = cx.window_width() < DOCK_AT;
+    let width = cx.window_width();
     let top = cx.full_screen_top_inset();
     let inset = (cx.titlebar_inset() - RAIL).max(0.);
-    let docked = app.page == Page::Base64 && !compact && !app.drawer_collapsed;
+    let docked = app.page == Page::Base64 && width >= DOCK_AT && !app.drawer_collapsed;
+    // Leave room for both direction segments when the drawer takes part of the header.
+    let compact = width < DOCK_AT || (docked && width < DOCK_AT + DRAWER);
     let content = match app.page {
         Page::Home => home(app, k).key("home-page"),
         Page::Base64 => editor(app, k).key("editor"),
@@ -88,7 +118,9 @@ pub fn window(app: &BoxApp, cx: &mut Cx<BoxApp>) -> El {
                 .child(el().h(1.).w_full().fill(c.border_muted))
                 .child(content),
         );
-    if compact && let Some(trigger) = &app.overlay_return {
+    if width < DOCK_AT
+        && let Some(trigger) = &app.overlay_return
+    {
         let panel = drawer(app, k, inset)
             .role("dialog")
             .label("Tools")
@@ -200,24 +232,16 @@ fn drawer(app: &BoxApp, k: &Kit, inset: f32) -> El {
         )
 }
 
-fn input_error(app: &BoxApp) -> Option<&'static str> {
-    match app.feedback {
-        Feedback::OutOfMemory => Some("Not enough memory to encode this text."),
-        Feedback::WorkerUnavailable => Some("Couldn’t start encoding. Try again."),
-        _ => None,
-    }
-}
-
 fn with_status(row: El, app: &BoxApp, k: &Kit) -> El {
     let c = &k.c;
     if app.input.text.is_empty() {
         return row;
     }
-    let (description, color) = match input_error(app) {
-        Some(message) => (message, c.danger.fg),
+    let (description, color) = match shown_error(app) {
+        Some(_) => ("Contains input with an error", c.danger.fg),
         None => ("Contains input", c.text_muted),
     };
-    row.description(description)
+    row.description_static(description)
         .child(el().size(6., 6.).radius(3.).fill(color).a11y_hidden())
 }
 
@@ -255,41 +279,97 @@ fn header(app: &BoxApp, k: &Kit, compact: bool, docked: bool, inset: f32) -> El 
     } else {
         text("Copy result")
     };
-    bar.child(
-        button(k, "clear", "Clear")
-            .size(if compact { 32. } else { 80. }, 32.)
-            .gap(6.)
-            .help("Clear")
-            .child(icon(&icons::X, 16.).color(c.text_base))
-            .children((!compact).then(|| text("Clear").font(k.ty.body_medium).color(c.text_base)))
-            .on_press(|app: &mut BoxApp, tx: &mut Tx| {
-                app.reset_session(tx);
-                tx.focus("input", false);
-            }),
-    )
-    .child(
-        k.disabled_dim(button(k, "copy", "Copy result"), empty)
-            .size(if compact { 32. } else { 124. }, 32.)
-            .gap(6.)
-            .help("Copy result (⌘↩)")
+    bar.child(direction(app, k))
+        .child(
+            button(k, "clear", "Clear")
+                .size(if compact { 32. } else { 80. }, 32.)
+                .gap(6.)
+                .help("Clear")
+                .child(icon(&icons::X, 16.).color(c.text_base))
+                .children(
+                    (!compact).then(|| text("Clear").font(k.ty.body_medium).color(c.text_base)),
+                )
+                .on_press(|app: &mut BoxApp, tx: &mut Tx| {
+                    app.reset_session(tx);
+                    tx.focus("input", false);
+                }),
+        )
+        .child(
+            k.disabled_dim(button(k, "copy", "Copy result"), empty)
+                .size(if compact { 32. } else { 124. }, 32.)
+                .gap(6.)
+                .help("Copy result (⌘↩)")
+                .keyboard_focus_only()
+                .preserve_focus_on_press(true)
+                .fill(c.bg_accent)
+                .disabled(empty)
+                .child(
+                    icon(
+                        if compact && copied {
+                            &icons::CHECK
+                        } else {
+                            &icons::COPY
+                        },
+                        16.,
+                    )
+                    .color(c.submit_fg),
+                )
+                .children((!compact).then(|| caption.font(k.ty.body_medium).color(c.submit_fg)))
+                .on_press(BoxApp::copy),
+        )
+}
+
+/// The Encode | Decode segments. ← and → move between them, and moving selects.
+fn direction(app: &BoxApp, k: &Kit) -> El {
+    let c = &k.c;
+    let segment = |direction| {
+        let (key, name, help) = match direction {
+            Direction::Encode => ("encode", "Encode", "Encode (⌘E)"),
+            Direction::Decode => ("decode", "Decode", "Decode (⌘D)"),
+        };
+        let on = app.direction == direction;
+        let segment = button(k, key, name)
+            .role("radio")
+            .checked(on)
+            .focus_selected(on)
             .keyboard_focus_only()
             .preserve_focus_on_press(true)
-            .fill(c.bg_accent)
-            .disabled(empty)
-            .child(
-                icon(
-                    if compact && copied {
-                        &icons::CHECK
-                    } else {
-                        &icons::COPY
-                    },
-                    16.,
-                )
-                .color(c.submit_fg),
-            )
-            .children((!compact).then(|| caption.font(k.ty.body_medium).color(c.submit_fg)))
-            .on_press(BoxApp::copy),
-    )
+            .help(help)
+            .h(28.)
+            .px(12.)
+            .radius(8.)
+            .child(text(name).font(k.ty.body_medium).color(if on {
+                c.text_base
+            } else {
+                c.text_muted
+            }))
+            .on_press(move |app: &mut BoxApp, tx: &mut Tx| app.set_direction(direction, tx));
+        if !on {
+            return segment;
+        }
+        let fill = if k.dark {
+            c.text_base.alpha(0.16)
+        } else {
+            c.bg_base
+        };
+        segment.fill(fill).box_shadow(Shadow {
+            y: 1.,
+            blur: 2.,
+            color: Color::BLACK.alpha(0.14),
+            ..Shadow::default()
+        })
+    };
+    row()
+        .role("radiogroup")
+        .label("Direction")
+        .focus_group()
+        .focus_group_axis(FocusGroupAxis::Horizontal)
+        .padding(2.)
+        .gap(2.)
+        .radius(k.radius.md)
+        .fill(c.bg_button_neutral)
+        .child(segment(Direction::Encode))
+        .child(segment(Direction::Decode))
 }
 
 fn home(app: &BoxApp, k: &Kit) -> El {
@@ -318,7 +398,7 @@ fn home(app: &BoxApp, k: &Kit) -> El {
                         .color(c.text_base),
                 )
                 .child(
-                    text("Encode text to Base64")
+                    text("Convert text to Base64 and back")
                         .font(k.ty.small)
                         .color(c.text_muted),
                 ),
@@ -330,18 +410,20 @@ fn home(app: &BoxApp, k: &Kit) -> El {
             .pt(14.)
             .pb(2.)
     };
-    let shortcut = |name, key: El, action| {
+    let command = || icon(&icons::COMMAND, 13.).color(c.text_base);
+    let key = |name| text(name).font(k.ty.text_small_medium).color(c.text_base);
+    let shortcut = |name, keys: El, action| {
         row()
             .gap(16.)
             .child(
                 row()
-                    .w(28.)
+                    .w(64.)
                     .center_y()
                     .gap(2.)
                     .role("text")
                     .label(name)
-                    .child(icon(&icons::COMMAND, 13.).color(c.text_base))
-                    .child(key.color(c.text_base).a11y_hidden()),
+                    .child(command())
+                    .child(keys.a11y_hidden()),
             )
             .child(text(action).font(k.ty.text_small).color(c.text_muted))
     };
@@ -370,12 +452,22 @@ fn home(app: &BoxApp, k: &Kit) -> El {
                 .gap(4.)
                 .child(shortcut(
                     "Command B",
-                    text("B").font(k.ty.text_small_medium),
+                    key("B"),
                     "Show or hide the Tools drawer",
                 ))
                 .child(shortcut(
+                    "Command E or Command D",
+                    row()
+                        .center_y()
+                        .gap(2.)
+                        .child(key("E /"))
+                        .child(command())
+                        .child(key("D")),
+                    "Encode or decode",
+                ))
+                .child(shortcut(
                     "Command Return",
-                    icon(&icons::RETURN, 13.),
+                    icon(&icons::RETURN, 13.).color(c.text_base),
                     "Copy the result",
                 )),
         );
@@ -384,7 +476,12 @@ fn home(app: &BoxApp, k: &Kit) -> El {
 
 fn editor(app: &BoxApp, k: &Kit) -> El {
     let c = &k.c;
-    let input = text_input(&app.input, k.ty.body)
+    // Labels follow the direction, and only the Base64 field uses the code font.
+    let (from, to, input_font, result_font) = match app.direction {
+        Direction::Encode => ("Text", "Base64", k.ty.body, k.ty.mono),
+        Direction::Decode => ("Base64", "Text", k.ty.mono, k.ty.body),
+    };
+    let input = text_input(&app.input, input_font)
         .key("input")
         .on_edit(|s: &mut BoxApp| &mut s.input)
         .return_inserts_newline(true)
@@ -392,7 +489,7 @@ fn editor(app: &BoxApp, k: &Kit) -> El {
         .text_substitutions(TextSubstitutions::NONE)
         .on_input_paste(BoxApp::paste)
         .on_input_change(BoxApp::edited);
-    let result = text_input(&app.result, k.ty.mono)
+    let result = text_input(&app.result, result_font)
         .key("result")
         .on_edit(|s: &mut BoxApp| &mut s.result);
     let body = col()
@@ -407,27 +504,30 @@ fn editor(app: &BoxApp, k: &Kit) -> El {
         .gap(16.)
         .child(field(
             k,
-            "Text",
+            from,
             input,
             app.input.focused,
             false,
-            input_error(app),
+            shown_error(app).map(explain),
         ))
-        .child(field(k, "Base64", result, app.result.focused, true, None));
-    if matches!(app.feedback, Feedback::CopyFailed) {
-        body.child(
-            text("Copy failed. Select the result and press ⌘C.")
-                .key("copy-error")
-                .font(k.ty.body)
-                .color(c.danger.fg)
-                .wrap()
-                .live_region(LiveRegion::Assertive),
-        )
-    } else {
-        body
-    }
+        .child(field(k, to, result, app.result.focused, true, None));
+    let message = match app.feedback {
+        Feedback::CopyFailed => {
+            text("Copy failed. Select the result and press ⌘C.").key("copy-error")
+        }
+        Feedback::WorkerUnavailable => text("Couldn’t start the conversion. Try again."),
+        _ => return body,
+    };
+    body.child(
+        message
+            .font(k.ty.body)
+            .color(c.danger.fg)
+            .wrap()
+            .live_region(LiveRegion::Assertive),
+    )
 }
 
+/// A labeled field. An error keeps its border through focus and shows below the field.
 fn field(
     k: &Kit,
     label: &'static str,
@@ -443,7 +543,7 @@ fn field(
         (c.bg_base, c.border_base)
     };
     if let Some(message) = error {
-        input = input.invalid(true).description(message);
+        input = input.invalid(true).description_static(message);
         border = c.danger.border;
     } else if focused {
         border = c.border_focus;
@@ -493,7 +593,9 @@ fn field(
         )
         .children(error.map(|message| {
             row()
-                .key("input-error")
+                .key("error")
+                .w_full()
+                .items_start()
                 .gap(6.)
                 .child(
                     el().pt(3.)
@@ -503,10 +605,10 @@ fn field(
                 .child(
                     text(message)
                         .grow(1.)
+                        .min_w(0.)
                         .wrap()
                         .font(k.ty.small)
-                        .color(c.danger.fg)
-                        .live_region(LiveRegion::Assertive),
+                        .color(c.danger.fg),
                 )
         }))
 }

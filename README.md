@@ -1,8 +1,8 @@
 # Box
 
-Box Dev encodes text as standard Base64 on an Apple Silicon Mac running
-macOS 15 or later. Conversion stays on the Mac. Box Dev saves no conversion
-history and makes no update requests.
+Box Dev encodes text as standard Base64 and decodes it back on an Apple
+Silicon Mac running macOS 15 or later. Conversion stays on the Mac. Box Dev
+saves no conversion history and makes no update requests.
 
 ## Build and open Box Dev
 
@@ -20,8 +20,11 @@ bundle ID `com.joancaron.box.dev`, separate from Box (`com.joancaron.box`).
 
 On Home, choose **Base64** or click **Tools**. Type or paste into **Text**.
 Use **Copy result** or ⌘↩ to copy the full result. You can also select
-text in either field and press ⌘C. **Clear** discards the session and its
-undo history. It leaves the clipboard unchanged.
+text in either field and press ⌘C. To decode, choose **Decode** or press
+⌘D, then paste the Base64. The input stays when you change direction.
+Decode ignores spaces, tabs and line breaks. **Clear** discards the session
+and its undo history. It leaves the clipboard unchanged. Home keeps the
+session in memory until you close the window or quit.
 
 Press ⌘B on Base64 to show or hide the Tools drawer. Below 640 pt, the
 drawer overlays the editor. You can also close this overlay with Escape

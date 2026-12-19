@@ -3,14 +3,7 @@ use rune::{CopyError, Env, Key, Mods, Runtime};
 use std::time::{Duration, Instant};
 
 fn open_tool() -> Runtime<BoxApp> {
-    let mut app = Runtime::new(
-        BoxApp::default(),
-        view::window,
-        (960., 640.),
-        Env::default(),
-    );
-    app.poll = Some(BoxApp::poll);
-    app.on_key = Some(BoxApp::shortcut);
+    let mut app = super::app().headless_runtime((960., 640.), Env::default());
     app.frame(0.);
     click(&mut app, "base64");
     assert!(app.state.input.focused);
@@ -32,7 +25,7 @@ fn command(app: &mut Runtime<BoxApp>, key: Key) {
     app.frame(0.);
 }
 
-fn key(app: &mut Runtime<BoxApp>, key: Key) {
+fn press(app: &mut Runtime<BoxApp>, key: Key) {
     app.key(KeyEvent {
         key,
         mods: Mods::NONE,
@@ -48,7 +41,7 @@ fn arrows_select_in_place_and_activation_returns_to_the_input() {
     app.focus_by_role("option", "Tools");
     app.frame(0.);
     for (arrow, name) in [(Key::Up, "Home"), (Key::Down, "Tools")] {
-        key(&mut app, arrow);
+        press(&mut app, arrow);
         let option = app.find_by_role("option", name).unwrap();
         assert!(option.focused && option.item_selected);
         assert_eq!(
@@ -61,33 +54,36 @@ fn arrows_select_in_place_and_activation_returns_to_the_input() {
     assert_eq!(tool.description.as_deref(), Some("Contains input"));
     app.focus_by_role("option", "Base64");
     app.frame(0.);
-    key(&mut app, Key::Down);
+    press(&mut app, Key::Down);
     assert!(app.find_by_role("option", "Base64").unwrap().focused);
-    key(&mut app, Key::Enter);
+    press(&mut app, Key::Enter);
     assert!(app.state.input.focused);
     assert_eq!(app.state.input.text, "hello");
 }
 
 #[test]
-fn both_tool_rows_report_the_visible_conversion_error() {
+fn both_tool_rows_report_an_error_that_appears_while_on_home() {
     let mut app = open_tool();
-    app.paste("hello");
+    command(&mut app, Key::Command('d'));
+    press(&mut app, Key::Text("Zg".into()));
     settle(&mut app);
-    app.update(|app, tx| {
-        app.feedback = Feedback::OutOfMemory;
-        app.result = TextEdit::default();
-        tx.instant();
-    });
+    app.focus_by_role("option", "Tools");
     app.frame(0.);
-    let input = app.find_by_role("textbox", "Text").unwrap();
-    assert!(input.focused);
-    let message = Some("Not enough memory to encode this text.");
-    assert_eq!(input.description.as_deref(), message);
-    let row = app.find_by_role("option", "Base64").unwrap();
-    assert_eq!(row.description.as_deref(), message);
-    click(&mut app, "home");
-    let row = app.find_by_role("button", "Base64").unwrap();
-    assert_eq!(row.description.as_deref(), message);
+    press(&mut app, Key::Up);
+    app.frame(1.);
+    assert!(app.take_announcements().is_empty());
+    let status = Some("Contains input with an error");
+    assert_eq!(spoken(&app, "base64").1.as_deref(), status);
+    press(&mut app, Key::Down);
+    assert_eq!(spoken(&app, "drawer-base64").1.as_deref(), status);
+    let error = view::explain(Error::InvalidPadding);
+    assert_eq!(
+        app.take_announcements(),
+        [(error.into(), LiveRegion::Assertive)]
+    );
+    press(&mut app, Key::Enter);
+    assert!(app.state.input.focused);
+    assert!(app.take_announcements().is_empty());
 }
 
 #[test]
@@ -208,6 +204,8 @@ fn drawer_docks_at_640_and_overlays_only_the_page_at_639() {
     app.frame(0.);
     assert_eq!(app.presented("drawer").unwrap().0, [76., 0., 200., 440.]);
     assert!(app.find_by_role("text", "Tools").unwrap().rect[0] >= 100.);
+    let [x, _, width, _] = app.presented("copy").unwrap().0;
+    assert!(x + width <= 640.);
     let docked = app.presented("input").unwrap().0[2];
     command(&mut app, Key::Command('b'));
     assert!(app.find("drawer").is_none());
@@ -234,7 +232,7 @@ fn drawer_docks_at_640_and_overlays_only_the_page_at_639() {
     assert_eq!(app.presented("drawer").unwrap().0, [76., 0., 200., 440.]);
     assert_eq!(app.presented("scrim").unwrap().0, [76., 0., 563., 440.]);
     assert!(app.find_by_role("option", "Base64").unwrap().focused);
-    key(&mut app, Key::Escape);
+    press(&mut app, Key::Escape);
     assert!(app.state.input.focused);
     click(&mut app, "toggle-drawer");
     click(&mut app, "scrim");
@@ -259,6 +257,21 @@ fn settle(app: &mut Runtime<BoxApp>) {
     }
 }
 
+/// The element keyed `key` as VoiceOver reads it: name, description and invalid state.
+fn spoken(app: &Runtime<BoxApp>, key: &str) -> (Option<String>, Option<String>, bool) {
+    let tree = app.accessibility_tree();
+    let (_, node) = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| node.author_id() == Some(key))
+        .unwrap();
+    (
+        node.label().map(Into::into),
+        node.description().map(Into::into),
+        node.invalid().is_some(),
+    )
+}
+
 #[test]
 fn paste_over_selection_preserves_bytes_and_undo() {
     let mut app = open_tool();
@@ -271,6 +284,166 @@ fn paste_over_selection_preserves_bytes_and_undo() {
     command(&mut app, Key::Command('z'));
     settle(&mut app);
     assert_eq!(app.state.result.text, "QQBC");
+}
+
+#[test]
+fn direction_change_keeps_the_input_and_converts_it_again() {
+    let mut app = open_tool();
+    app.paste("Zg==");
+    settle(&mut app);
+    assert_eq!(app.state.result.text, "Wmc9PQ==");
+    assert_eq!(spoken(&app, "input").0.as_deref(), Some("Text"));
+
+    // The encoded result goes at once. A fast worker may already show the decoded one.
+    command(&mut app, Key::Command('d'));
+    assert!(matches!(app.state.result.text.as_str(), "" | "f"));
+    settle(&mut app);
+    assert_eq!(app.state.input.text, "Zg==");
+    assert_eq!(app.state.result.text, "f");
+    assert_eq!(spoken(&app, "input").0.as_deref(), Some("Base64"));
+    assert_eq!(spoken(&app, "result").0.as_deref(), Some("Text"));
+    assert!(app.state.input.focused);
+
+    // Arrows inside the segments change the direction too.
+    app.focus_by_role("radio", "Decode");
+    press(&mut app, Key::Left);
+    settle(&mut app);
+    assert_eq!(app.state.direction, Direction::Encode);
+    assert_eq!(app.state.result.text, "Wmc9PQ==");
+    press(&mut app, Key::Right);
+    assert_eq!(app.state.direction, Direction::Decode);
+}
+
+#[test]
+fn direction_change_shows_an_error_at_once() {
+    let mut app = open_tool();
+    press(&mut app, Key::Text("Zh==".into()));
+    settle(&mut app);
+    assert_eq!(app.state.result.text, "Wmg9PQ==");
+
+    command(&mut app, Key::Command('d'));
+    settle(&mut app);
+    assert!(app.find("error").is_some());
+    assert_eq!(
+        app.take_announcements(),
+        [(
+            view::explain(Error::UnusedBits).into(),
+            LiveRegion::Assertive
+        )]
+    );
+    command(&mut app, Key::Command('e'));
+    assert!(app.find("error").is_none());
+    settle(&mut app);
+    assert_eq!(app.state.result.text, "Wmg9PQ==");
+}
+
+#[test]
+fn errors_wait_for_a_typing_pause_but_not_for_a_paste() {
+    let mut app = open_tool();
+    command(&mut app, Key::Command('d'));
+    let padding = view::explain(Error::InvalidPadding);
+
+    press(&mut app, Key::Text("Z".into()));
+    settle(&mut app);
+    app.frame(0.5);
+    press(&mut app, Key::Text("g".into()));
+    settle(&mut app);
+    app.frame(0.5);
+    assert!(app.find("error").is_none());
+    assert!(app.take_announcements().is_empty());
+    app.frame(0.15);
+    assert!(app.find("error").is_some());
+    assert_eq!(
+        spoken(&app, "input"),
+        (Some("Base64".into()), Some(padding.into()), true)
+    );
+    app.frame(1.);
+    assert_eq!(
+        app.take_announcements(),
+        [(padding.into(), LiveRegion::Assertive)]
+    );
+
+    // An edit removes the error at once. Clear also drops the pending one.
+    press(&mut app, Key::Text("=".into()));
+    assert!(app.find("error").is_none());
+    assert!(!spoken(&app, "input").2);
+    click(&mut app, "clear");
+    settle(&mut app);
+    app.frame(1.);
+    assert!(app.find("error").is_none());
+    assert!(app.take_announcements().is_empty());
+    assert_eq!(app.state.direction, Direction::Decode);
+    assert!(app.state.input.focused);
+
+    app.paste("Zh==");
+    settle(&mut app);
+    assert!(app.find("error").is_some());
+    assert_eq!(
+        app.take_announcements(),
+        [(
+            view::explain(Error::UnusedBits).into(),
+            LiveRegion::Assertive
+        )]
+    );
+}
+
+#[test]
+fn home_keeps_the_session_and_shows_its_status() {
+    let mut app = open_tool();
+    command(&mut app, Key::Command('d'));
+    press(&mut app, Key::Text("Zg".into()));
+    settle(&mut app);
+    press(&mut app, Key::Left);
+    let caret = (app.state.input.anchor, app.state.input.focus);
+
+    // The error appears during the visit, and VoiceOver hears it on return.
+    click(&mut app, "home");
+    app.frame(1.);
+    assert!(app.take_announcements().is_empty());
+    assert_eq!(
+        spoken(&app, "base64").1.as_deref(),
+        Some("Contains input with an error")
+    );
+    click(&mut app, "base64");
+    assert_eq!(app.state.input.text, "Zg");
+    assert_eq!((app.state.input.anchor, app.state.input.focus), caret);
+    assert_eq!(app.state.direction, Direction::Decode);
+    assert!(app.state.input.focused);
+    assert!(app.find("error").is_some());
+    let padding = view::explain(Error::InvalidPadding);
+    assert_eq!(
+        app.take_announcements(),
+        [(padding.into(), LiveRegion::Assertive)]
+    );
+    click(&mut app, "home");
+    click(&mut app, "base64");
+    assert!(app.take_announcements().is_empty());
+
+    press(&mut app, Key::End);
+    press(&mut app, Key::Text("==".into()));
+    settle(&mut app);
+    click(&mut app, "home");
+    assert_eq!(spoken(&app, "base64").1.as_deref(), Some("Contains input"));
+    click(&mut app, "base64");
+    assert_eq!(app.state.result.text, "f");
+}
+
+#[test]
+fn closing_the_window_discards_the_session_and_a_delayed_error() {
+    let mut app = open_tool();
+    command(&mut app, Key::Command('d'));
+    press(&mut app, Key::Text("Z".into()));
+    settle(&mut app);
+    assert!(matches!(app.state.feedback, Feedback::Pending(_)));
+
+    assert!(matches!(app.request_close(), rune::CloseResponse::Close));
+    assert!(app.state.page == Page::Home);
+    assert_eq!(app.state.direction, Direction::Encode);
+    assert!(app.state.input.text.is_empty());
+    assert_eq!(app.state.input.history_len(), (0, 0));
+    assert!(matches!(app.state.feedback, Feedback::None));
+    assert!(!app.state.work.is_busy());
+    assert!(app.take_announcements().is_empty());
 }
 
 #[test]
