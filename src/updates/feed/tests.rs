@@ -152,6 +152,38 @@ fn offline_checks_leave_the_last_verified_release_alone() {
 }
 
 #[test]
+fn a_failed_rollout_bucket_write_keeps_its_io_error() {
+    use crate::updates::stage;
+    use rune_update::model::UpdateErrorKind;
+    use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, sync::Arc};
+
+    struct ReadOnly(PathBuf, Manifest);
+    impl Transport for ReadOnly {
+        fn get(&self, req: &HttpRequest) -> Result<HttpResponse, TransportError> {
+            fs::set_permissions(&self.0, fs::Permissions::from_mode(0o500)).unwrap();
+            self.1.get(req)
+        }
+    }
+
+    let root = std::env::temp_dir().join(format!("box-store-{}", std::process::id()));
+    let exe = stage::test_install(&root, "0.0.2");
+    let dir = root.join("Updates");
+    let store = FileUpdateStore::new(dir.join("updater-store.json"));
+    let manifest = signed(&release("0.0.3", 3));
+    // The sequence is already trusted. Only Rune's first rollout bucket needs a write.
+    latest(&installed(), &manifest, &store).unwrap();
+    let before = store.load().unwrap();
+    assert!(before.rollout_bucket.is_none());
+    let transport = Arc::new(ReadOnly(dir.clone(), manifest));
+    let result = stage::check(&installed(), &exe, &dir, transport);
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(store.load().unwrap(), before);
+    assert_eq!(fs::read(exe).unwrap(), b"installed");
+    fs::remove_dir_all(root).unwrap();
+    assert!(matches!(result, Err(e) if matches!(e.kind(), UpdateErrorKind::Io(_))));
+}
+
+#[test]
 fn unavailable_or_interrupted_downloads_differ_from_tampering_and_leave_no_zip() {
     use crate::updates::{schedule::Status, stage};
     use rune_update::model::UpdateErrorKind;

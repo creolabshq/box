@@ -8,7 +8,7 @@ use rune_update::{
     macos::{MacPlatform, MacUpdateConfig, bundle, receipt},
     model::UpdateError,
     platform::Platform,
-    store::FileUpdateStore,
+    store::{FileUpdateStore, MemoryUpdateStore, UpdateStore},
     transport::Transport,
 };
 use std::{
@@ -48,7 +48,10 @@ pub(super) fn check(
     workspace
         .try_lock()
         .map_err(|e| UpdateError::io(e.to_string()))?;
-    let store = Arc::new(FileUpdateStore::new(dir.join("updater-store.json")));
+    // Platform::check erases error kinds. Keep store I/O outside it and save before staging.
+    let file = FileUpdateStore::new(dir.join("updater-store.json"));
+    let previous = file.load()?;
+    let store = Arc::new(MemoryUpdateStore::new(previous.clone()));
     let verified = Arc::new(VerifiedFeed::default());
     let engine = Arc::new(UpdateEngine::new(
         config.clone(),
@@ -70,11 +73,23 @@ pub(super) fn check(
     if platform.bundle().version != config.current_version {
         return Err(UpdateError::verification("Unexpected installed version"));
     }
-    let Some(release) = feed::latest(config, transport.as_ref(), store.as_ref())? else {
+    let checked = feed::latest(config, transport.as_ref(), store.as_ref()).and_then(|release| {
+        let Some(release) = release else {
+            return Ok(None);
+        };
+        let offer = &verified.0.get_or_init(|| release).offer;
+        let target = platform.check().map_err(UpdateError::verification)?;
+        Ok(Some((offer, target)))
+    });
+    // Even a release older than this installation can advance the trusted sequence.
+    let next = store.load()?;
+    if next != previous {
+        file.save(&next)?;
+    }
+    let Some((offer, target)) = checked? else {
         return Ok(Status::Current);
     };
-    let offer = &verified.0.get_or_init(|| release).offer;
-    let version = match platform.check().map_err(UpdateError::verification)? {
+    let version = match target {
         Some(Target::Restart(version)) => version,
         Some(Target::External { version, .. }) => return Ok(Status::Download(version)),
         _ => return Err(UpdateError::verification("Unexpected update target")),
