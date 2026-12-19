@@ -6,6 +6,9 @@
   ← / → or #variant-a, #variant-b, #variant-c. Astryx tokens come from
   meta/astryx@6319853 (packages/native/apple/.../Generated/*Theme.swift).
   Base64 follows the decision in creolabshq/box#5.
+  Selected in review: variant A, theme Neutral with Astryx's own values (no changes in the
+  Checks panel), macOS appearance with a View menu override. The page opens on it.
+  Stone was rejected: its error colour sits too close to its focus border.
 -->
 <html lang="en">
 <head>
@@ -258,7 +261,7 @@ const THEMES = {Neutral:{"l":{"ac":"#1b1b1b","acm":"rgba(0,0,0,0.055)","body":"#
 const SYS = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
 const MONO = "ui-monospace, 'SF Mono', Menlo, Monaco, Consolas, monospace";
 const VARS = [
-  {k:'a', n:'Source list', d:'Sidebar rows, actions in the header'},
+  {k:'a', n:'Source list', d:'Selected · sidebar rows, actions in the header'},
   {k:'b', n:'Composer', d:'Tool palette, input docked at the bottom'},
   {k:'c', n:'Split panes', d:'Icon rail, input and result side by side'},
 ];
