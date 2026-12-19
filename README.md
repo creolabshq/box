@@ -26,6 +26,14 @@ Decode ignores spaces, tabs and line breaks. **Clear** discards the session
 and its undo history. It leaves the clipboard unchanged. Home keeps the
 session in memory until you close the window or quit.
 
+Press ⌘B on Base64 to show or hide the Tools drawer. Below 640 pt, the
+drawer overlays the editor. You can also close this overlay with Escape
+or by clicking the dimmed area. In either navigation list, use ↑ and ↓
+to select a page. Press Return on Tools or Base64 to focus the input.
+
+Choose **View › Appearance** to follow macOS or keep Box in Light or Dark
+mode. Box saves only this preference. Box Dev has its own setting.
+
 If another app replaces the clipboard during a paste, Box may add or miss
 a leading U+FEFF (byte order mark). Copy the original text again and paste
 it while the clipboard is stable.

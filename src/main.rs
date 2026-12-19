@@ -1,14 +1,16 @@
 #![forbid(unsafe_code)]
 
+mod appearance;
 mod conversion;
 #[cfg(test)]
 mod tests;
 mod view;
 
+use appearance::Appearance;
 use conversion::{Direction, Error};
 use rune::{
-    App, AppSpec, Chord, ChordKey, ChordMod, ClipboardContent, InputCause, KeyEvent, Latest,
-    LiveRegion, TextEdit, Titlebar, Tx, WakeKey,
+    App, AppHandle, AppSpec, Chord, ChordKey, ChordMod, ClipboardContent, InputCause, KeyEvent,
+    Latest, LiveRegion, TextEdit, Titlebar, Tx, WakeKey,
 };
 use rune_objc::{NSString, app_kit::NSPasteboard};
 
@@ -30,6 +32,7 @@ const ERROR_TIMER: WakeKey = WakeKey::new(2);
 /// Seconds without typing before a failed conversion shows its error.
 const ERROR_DELAY: f64 = 0.6;
 const COPY_RESULT: Chord = Chord::new(ChordKey::Enter).with(ChordMod::Primary);
+const TOGGLE_DRAWER: Chord = Chord::new(ChordKey::Char('b')).with(ChordMod::Primary);
 const ENCODE: Chord = Chord::new(ChordKey::Char('e')).with(ChordMod::Primary);
 const DECODE: Chord = Chord::new(ChordKey::Char('d')).with(ChordMod::Primary);
 
@@ -52,7 +55,11 @@ enum Feedback {
 
 #[derive(Default)]
 struct BoxApp {
+    handle: Option<AppHandle<Self>>,
+    appearance: Appearance,
     page: Page,
+    drawer_collapsed: bool,
+    overlay_return: Option<String>,
     direction: Direction,
     input: TextEdit,
     clipboard_revision: Option<u64>,
@@ -65,16 +72,41 @@ struct BoxApp {
 }
 
 impl BoxApp {
-    fn open_home(&mut self, tx: &mut Tx) {
-        self.page = Page::Home;
+    fn select(&mut self, page: Page, tx: &mut Tx) {
+        if self.page != page {
+            self.page = page;
+            self.refresh_menu();
+            self.announce_error(tx);
+        }
+        self.dismiss_overlay(tx);
+    }
+
+    fn dismiss_overlay(&mut self, tx: &mut Tx) {
+        self.overlay_return = None;
         tx.instant();
     }
 
     fn open_base64(&mut self, tx: &mut Tx) {
-        self.page = Page::Base64;
-        tx.instant();
+        self.select(Page::Base64, tx);
         tx.focus("input", false);
-        self.announce_error(tx);
+    }
+
+    fn toggle_drawer(&mut self, tx: &mut Tx, keyboard: bool) {
+        if self.page == Page::Home {
+            return;
+        }
+        let trigger = tx.focused().unwrap_or("toggle-drawer").to_owned();
+        tx.read_layout("window", move |app: &mut Self, rect, tx| {
+            if rect.is_some_and(|[_, _, width, _]| width < view::DOCK_AT) {
+                app.overlay_return = app.overlay_return.is_none().then_some(trigger);
+                if app.overlay_return.is_some() {
+                    tx.focus("drawer-base64", keyboard);
+                }
+            } else {
+                app.drawer_collapsed = !app.drawer_collapsed;
+            }
+            tx.instant();
+        });
     }
 
     fn reset_session(&mut self, tx: &mut Tx) {
@@ -87,7 +119,7 @@ impl BoxApp {
     fn close(&mut self, tx: &mut Tx) {
         self.direction = Direction::default();
         self.reset_session(tx);
-        self.open_home(tx);
+        self.select(Page::Home, tx);
     }
 
     fn set_direction(&mut self, direction: Direction, tx: &mut Tx) {
@@ -217,7 +249,9 @@ impl BoxApp {
         if self.page != Page::Base64 {
             return false;
         }
-        if COPY_RESULT.matches(event) {
+        if TOGGLE_DRAWER.matches_tx(event, tx) {
+            self.toggle_drawer(tx, true);
+        } else if COPY_RESULT.matches(event) {
             self.copy(tx);
         } else if ENCODE.matches_tx(event, tx) {
             self.set_direction(Direction::Encode, tx);
@@ -270,6 +304,8 @@ fn snapshot(text: &str) -> Result<String, Error> {
 fn app() -> App<BoxApp> {
     let spec = AppSpec {
         min_size: Some((460., 400.)),
+        fonts: view::theme::FONTS,
+        families: view::theme::FAMILIES,
         setup: Some(|app: &mut BoxApp, waker| app.work.set_waker(waker)),
         poll: Some(BoxApp::poll),
         on_key: Some(BoxApp::shortcut),
@@ -286,5 +322,17 @@ fn main() {
     if !rune::single_instance(id) {
         return;
     }
-    app().run();
+    let mut app = app();
+    let handle = app.handle();
+    let appearance = Appearance::load(rune::prefs::Prefs::open(id));
+    handle.set_color_scheme(appearance.choice);
+    let state = BoxApp {
+        handle: Some(handle),
+        appearance,
+        ..BoxApp::default()
+    };
+    for item in state.view_menu() {
+        app = app.menu_item(item);
+    }
+    app.with_state(state).run();
 }
