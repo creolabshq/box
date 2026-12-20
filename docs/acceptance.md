@@ -70,8 +70,8 @@ printf 'block drop out quick inet to ! 192.168.64.0/24\nblock drop out quick ine
    shared clipboard of Screen Sharing. Put an input on the clipboard with `printf`, for
    example `printf 'e\xcc\x81\r\n\xf0\x9f\x99\x82\r\n' | pbcopy`. Paste it in Encode, copy
    the result and check the Base64 with `pbpaste`. Then clear the input, choose Decode,
-   paste, copy the result and run `pbpaste | xxd`. It must show the input bytes. For
-   `A\0B`, decode `QQBC` and expect `41 00 42`.
+   paste, copy the result and run `pbpaste | xxd -p`. It must show the input bytes, here
+   `65cc810d0af09f99820d0a`. For `A\0B`, decode `QQBC` and expect `410042`.
 3. Do the checks in *Packaged app on Apple Silicon* of the specification: both
    appearances against variant D, with and without Increase Contrast, the drawer at 639 and
    640 pt, keyboard navigation, VoiceOver, repeated copies, error timing, privacy and
