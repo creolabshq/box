@@ -22,9 +22,9 @@ the two test switches below. `scripts/check-bundle` fails if `Box.app` contains 
    environment. Do not publish B yet.
 4. Prepare a clean Apple Silicon VM with macOS 15 or 26, no developer tools and no Box
    Dev. Save it as a snapshot. Start each case below from this snapshot. With Tart, clone
-   `ghcr.io/cirruslabs/macos-tahoe-vanilla` and run `sudo spctl --global-enable` and
-   `defaults delete -g AppleKeyboardUIMode` in it before you save it. The image turns off
-   Gatekeeper and turns on full keyboard navigation.
+   `ghcr.io/cirruslabs/macos-tahoe-vanilla`. That image turns off Gatekeeper and turns on
+   full keyboard navigation. Before you save it, restore the macOS defaults in it with
+   `sudo spctl --global-enable` and `defaults delete -g AppleKeyboardUIMode`.
 
 To install A in a case, open this link in Safari, open the downloaded DMG, drag **Box Dev**
 onto **Applications**, then open Box Dev from Applications:
@@ -50,12 +50,13 @@ To see the version of another copy, run `defaults read "<copy>/Contents/Info"
 CFBundleShortVersionString`. Box Dev deletes copies that a stopped update left behind when
 it checks for updates, ten seconds after it opens. Look for them before you open Box Dev.
 
-If you reach the VM through Screen Sharing, turning off its network also ends the session.
-Block the internet and keep Tart's local network instead. `sudo pfctl -d` turns the
-internet back on:
+When a case tells you to turn off the network and you reach the VM through Screen Sharing,
+turning off its network also ends the session. Block the internet and keep Tart's local
+network instead. This also drops connections that are already open. `sudo pfctl -d` turns
+the internet back on:
 
 ```sh
-printf 'block drop out quick inet to ! 192.168.64.0/24\nblock drop out quick inet6 all\n' | sudo pfctl -q -e -f -
+printf 'block drop out quick inet to ! 192.168.64.0/24\nblock drop out quick inet6 all\n' | sudo pfctl -q -e -F states -f -
 ```
 
 ## 1. Install A
@@ -174,7 +175,7 @@ tests.
 
 | Case | Observed |
 | --- | --- |
-| 1. Install A | Pass for steps 1 to 3. Not run: step 4, Box beside Box Dev (no Box release yet) and the missing announcement after a failed clipboard write. |
+| 1. Install A | Steps 1 and 2: Pass. Step 3: Pass, except two checks that did not run: Box beside Box Dev (no Box release yet) and no announcement after a failed clipboard write (it cannot be caused by hand). Step 4: not run. |
 | 2a. Ready action | Not run. Accepted on the automated tests. |
 | 2b. Restart from the rail | Not run. Accepted on the automated tests. |
 | 2c. Restart from the alert | Not run. Accepted on the automated tests. |
