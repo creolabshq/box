@@ -1,6 +1,7 @@
 # Native clients share the Rust core
 
-Box uses a separate native client for each platform so each can use its own
-controls, accessibility features and system services. The clients share tool
-behavior through `box-core`, which also lets a future CLI run the same operations
-without a window. The Expo configuration is an optional artwork export.
+Box runs on macOS today, with native clients planned for iOS and Android.
+Keeping tool behavior in `box-core` lets each app use its platform’s controls
+and accessibility features while sharing the same operations with a possible
+future CLI. The [Expo configuration](../../resources/brand/mobile/expo-icons.json)
+is an optional artwork export.
