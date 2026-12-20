@@ -23,9 +23,15 @@ pub enum Access {
     Active(Grant),
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Removal {
+    Disconnect,
+    Reconnect,
+}
+
 impl Store {
-    pub fn load(&self, keep_server_on_removal: Option<bool>) -> Result<Access, ()> {
-        if keep_server_on_removal == Some(false) {
+    pub fn load(&self, pending: Option<Removal>) -> Result<Access, ()> {
+        if pending == Some(Removal::Disconnect) {
             self.credentials.write(self.service, None)?;
             return Ok(Access::None);
         }
@@ -39,8 +45,7 @@ impl Store {
         }
         let expires = record["expires"].as_u64().unwrap_or(0);
         let token = record["token"].as_str().unwrap_or_default();
-        if keep_server_on_removal == Some(true) || expires <= oauth::now() || !oauth::bearer(token)
-        {
+        if pending == Some(Removal::Reconnect) || expires <= oauth::now() || !oauth::bearer(token) {
             let value = to_vec(&json!({"server": server.address()})).map_err(|_| ())?;
             self.credentials.write(self.service, Some(&value))?;
             return Ok(Access::Reconnect(server));

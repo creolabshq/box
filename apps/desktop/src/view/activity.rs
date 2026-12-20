@@ -106,6 +106,10 @@ pub fn page(activity: &Activity, k: &Kit) -> El {
             ))
             .child(action("cancel", "Cancel", false).on_press(BoxApp::cancel_approval)),
         Screen::Busy => body.child(paragraph("Checking access…")),
+        Screen::CleanupFailed => body
+            .child(heading("Couldn’t finish removing access"))
+            .child(alert("Unlock Keychain and make sure Box can save settings. Retry before quitting or the saved connection may return.").key("cleanup-warning"))
+            .child(action("retry", "Retry", true).on_press(BoxApp::restore_connection)),
         Screen::Locked => body
             .child(heading("Keychain unavailable"))
             .child(paragraph(

@@ -249,8 +249,14 @@ pub fn bearer(token: &str) -> bool {
     !token.is_empty() && token.bytes().all(|b| b.is_ascii_graphic())
 }
 
+pub enum Redemption {
+    Saved(Grant),
+    Unsaved { revoked: bool },
+    Invalid { revoked: bool },
+}
+
 impl Exchange {
-    pub fn redeem(self) -> Option<Grant> {
+    pub fn redeem(self, store: &super::Store) -> Option<Redemption> {
         let start = now();
         let data = http::json(post(&self.token, self.body))?;
         let token = data["access_token"].as_str()?;
@@ -268,10 +274,16 @@ impl Exchange {
             .is_some_and(|kind| kind.eq_ignore_ascii_case("bearer"))
             || grant.expires <= now()
         {
-            grant.revoke();
-            return None;
+            return Some(Redemption::Invalid {
+                revoked: grant.revoke(),
+            });
         }
-        Some(grant)
+        if store.save(&grant).is_err() {
+            return Some(Redemption::Unsaved {
+                revoked: grant.revoke(),
+            });
+        }
+        Some(Redemption::Saved(grant))
     }
 }
 

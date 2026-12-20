@@ -11,7 +11,7 @@ use std::{
     thread,
 };
 pub use store::Credentials;
-use store::{Access, Store};
+use store::{Access, Removal, Store};
 
 const TIMER: WakeKey = WakeKey::new(4);
 const KEEP_SERVER: &str = "keepServerOnPendingRemoval";
@@ -58,6 +58,7 @@ pub enum Screen {
     Waiting(f64),
     Busy,
     Locked,
+    CleanupFailed,
     Connected(Connection),
 }
 
@@ -77,6 +78,7 @@ pub struct Activity {
     store: Store,
     pub unconfirmed: bool,
     pub reconnect: bool,
+    pending_removal: Option<Removal>,
     prefs: Prefs,
 }
 
@@ -112,6 +114,13 @@ impl Activity {
             },
             unconfirmed: false,
             reconnect: false,
+            pending_removal: prefs.get::<bool>(KEEP_SERVER).map(|keep| {
+                if keep {
+                    Removal::Reconnect
+                } else {
+                    Removal::Disconnect
+                }
+            }),
             prefs,
         }
     }
@@ -126,7 +135,7 @@ impl Activity {
             Screen::Form => "paste-mcp",
             Screen::Waiting(_) => "cancel",
             Screen::Busy => "activity",
-            Screen::Locked => "retry",
+            Screen::Locked | Screen::CleanupFailed => "retry",
             Screen::Connected(connection) if connection.manage => "disconnect",
             Screen::Connected(_) => "manage",
         }
@@ -159,21 +168,38 @@ impl Activity {
 impl BoxApp {
     pub fn restore_connection(&mut self, tx: &mut Tx) {
         let store = self.activity.store.clone();
-        let pending = self.activity.prefs.get::<bool>(KEEP_SERVER);
+        let pending = self.activity.pending_removal;
+        let recorded = pending.is_none_or(|removal| {
+            self.activity
+                .prefs
+                .set(KEEP_SERVER, &(removal == Removal::Reconnect))
+                .is_ok()
+                && self.activity.prefs.is_persistent()
+        });
         self.show_activity(Screen::Busy, tx);
         if !self.activity_task(
             move |_| store.load(pending),
             move |app, result, tx| {
-                if pending.is_some()
-                    && result.is_ok()
-                    && app.activity.prefs.remove(KEEP_SERVER).is_err()
-                {
-                    return app.show_activity(Screen::Locked, tx);
+                if result.is_err() && !recorded {
+                    return app.show_activity(Screen::CleanupFailed, tx);
+                }
+                if pending.is_some() && result.is_ok() {
+                    if app.activity.prefs.remove(KEEP_SERVER).is_err() {
+                        return app.show_activity(Screen::CleanupFailed, tx);
+                    }
+                    app.activity.pending_removal = None;
                 }
                 app.restored(result, tx);
             },
         ) {
-            self.show_activity(Screen::Locked, tx);
+            self.show_activity(
+                if recorded {
+                    Screen::Locked
+                } else {
+                    Screen::CleanupFailed
+                },
+                tx,
+            );
         }
     }
 
@@ -212,20 +238,20 @@ impl BoxApp {
         }
     }
 
-    fn end_connection(&mut self, disconnect: bool, tx: &mut Tx) {
+    fn end_connection(&mut self, removal: Removal, tx: &mut Tx) {
         let Screen::Connected(connection) = &self.activity.screen else {
             return;
         };
-        let revoke = disconnect.then(|| connection.grant.clone());
+        let revoke = (removal == Removal::Disconnect).then(|| connection.grant.clone());
         self.activity.attempt = Arc::new(());
         tx.cancel_wake(TIMER);
-        let _ = self.activity.prefs.set(KEEP_SERVER, &!disconnect);
+        self.activity.pending_removal = Some(removal);
         self.restore_connection(tx);
         if let Some(grant) = revoke
-            && !self.activity_task(
-                move |_| grant.revoke(),
+            && !self.background(
+                move || grant.revoke(),
                 |app, confirmed, tx| {
-                    app.activity.unconfirmed = !confirmed;
+                    app.activity.unconfirmed |= !confirmed;
                     tx.instant();
                 },
             )
@@ -235,7 +261,7 @@ impl BoxApp {
     }
 
     pub fn disconnect(&mut self, tx: &mut Tx) {
-        self.end_connection(true, tx);
+        self.end_connection(Removal::Disconnect, tx);
     }
 
     fn connection_checked(&mut self, status: http::Status, tx: &mut Tx) {
@@ -243,7 +269,7 @@ impl BoxApp {
             return;
         };
         if matches!(status, http::Status::Unauthorized) {
-            return self.end_connection(false, tx);
+            return self.end_connection(Removal::Reconnect, tx);
         }
         connection.offline = matches!(status, http::Status::Offline);
         connection.next_check = tx.clock() + 30.;
@@ -262,23 +288,35 @@ impl BoxApp {
     }
 
     fn activity_task<T: Send + 'static>(
-        &mut self,
+        &self,
         work: impl FnOnce(Weak<()>) -> T + Send + 'static,
+        finish: impl FnOnce(&mut Self, T, &mut Tx) + Send + 'static,
+    ) -> bool {
+        let attempt = Arc::downgrade(&self.activity.attempt);
+        let guard = attempt.clone();
+        self.background(
+            move || work(attempt),
+            move |app, result, tx| {
+                if guard.strong_count() > 0 {
+                    finish(app, result, tx);
+                }
+            },
+        )
+    }
+
+    fn background<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
         finish: impl FnOnce(&mut Self, T, &mut Tx) + Send + 'static,
     ) -> bool {
         let Some(handle) = self.handle.clone() else {
             return false;
         };
-        let attempt = Arc::downgrade(&self.activity.attempt);
         thread::Builder::new()
             .name("box-t3".into())
             .spawn(move || {
-                let result = work(attempt.clone());
-                handle.update(move |app, tx| {
-                    if attempt.strong_count() > 0 {
-                        finish(app, result, tx);
-                    }
-                });
+                let result = work();
+                handle.update(move |app, tx| finish(app, result, tx));
             })
             .is_ok()
     }
@@ -334,19 +372,18 @@ impl BoxApp {
                 self.show_activity(Screen::Busy, tx);
                 let store = self.activity.store.clone();
                 if !self.activity_task(
-                    move |_| {
-                        let grant = exchange.redeem()?;
-                        Some(if store.save(&grant).is_ok() {
-                            Ok(grant)
-                        } else {
-                            Err(grant.revoke())
-                        })
-                    },
+                    move |_| exchange.redeem(&store),
                     |app, result, tx| match result {
-                        Some(Ok(grant)) => app.restored(Ok(Access::Active(grant)), tx),
-                        Some(Err(revoked)) => {
-                            app.activity.unconfirmed = !revoked;
+                        Some(oauth::Redemption::Saved(grant)) => {
+                            app.restored(Ok(Access::Active(grant)), tx)
+                        }
+                        Some(oauth::Redemption::Unsaved { revoked }) => {
+                            app.activity.unconfirmed |= !revoked;
                             app.show_activity(Screen::Locked, tx);
+                        }
+                        Some(oauth::Redemption::Invalid { revoked }) => {
+                            app.activity.unconfirmed |= !revoked;
+                            app.stop_approval(Some(UNAVAILABLE), tx);
                         }
                         None => app.stop_approval(Some(UNAVAILABLE), tx),
                     },
@@ -380,7 +417,7 @@ impl BoxApp {
         }
         if let Screen::Connected(connection) = &mut self.activity.screen {
             if now >= connection.expires || oauth::now() >= connection.grant.expires {
-                self.end_connection(false, tx);
+                self.end_connection(Removal::Reconnect, tx);
                 return true;
             }
             if now >= connection.next_check {

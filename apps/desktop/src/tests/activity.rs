@@ -479,15 +479,84 @@ fn disconnect_erases_local_access_before_revocation_and_warns_when_offline() {
     let revoke = t3.request(&mut app, "post /revoke");
     wait(&mut app, |app| app.find("t3"));
     assert!(vault.read(DEV.1).unwrap().is_none());
-    drop(revoke);
     late.respond(401, "", json!({}));
-    wait(&mut app, |app| app.find("revocation-warning"));
-    assert!(app.find_by_role("text", "Access may still be valid in T3 Code. Revoke the matching Box Dev entry under Settings → Sharing & access.").is_ok());
     click(&mut app, "t3");
     assert!(app.find_by_role("text", &t3.address()).is_err());
+    click(&mut app, "paste-mcp");
+    let paste = app.take_clipboard_read_requests().pop().unwrap();
+    app.complete_clipboard_read(paste.id, ClipboardContent::new(t3.address()));
+    app.frame(0.);
+    click(&mut app, "continue");
+    let discovery = t3.request(&mut app, "get /.well-known/oauth-protected-resource/mcp");
+    click(&mut app, "cancel");
+    drop(discovery);
+    drop(revoke);
+    wait(&mut app, |app| app.find("revocation-warning"));
+    assert!(app.find_by_role("text", "Access may still be valid in T3 Code. Revoke the matching Box Dev entry under Settings → Sharing & access.").is_ok());
     app.frame(61.);
     assert!(t3.listener.accept().is_err());
     assert!(desktop(DEV, &vault).find("t3").is_some());
+}
+
+#[test]
+fn an_unusable_grant_still_requires_a_revocation_warning_if_the_server_goes_offline() {
+    let t3 = T3::new();
+    let vault = Arc::new(Vault::default());
+    let mut app = desktop(BOX, &vault);
+    t3.exchange(&mut app, BOX.0).respond(
+        200,
+        "",
+        json!({
+            "access_token":"no-expiry", "token_type":"Bearer"
+        }),
+    );
+    let revoke = t3.request(&mut app, "post /revoke");
+    assert_eq!(pairs(&revoke.body)["token"], "no-expiry");
+    drop(revoke);
+    wait(&mut app, |app| app.find("continue"));
+    assert!(app.find("revocation-warning").is_some());
+    assert!(vault.items.lock().unwrap().is_empty());
+}
+
+#[test]
+fn retry_finishes_pending_disconnect_before_allowing_another_grant() {
+    let t3 = T3::new();
+    let vault = Arc::new(Vault::default());
+    let dir = std::env::temp_dir().join(format!("box-pending-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("prefs.json");
+    let mut app = desktop_with_prefs(DEV, &vault, Prefs::at(&path));
+    issue(t3.exchange(&mut app, DEV.0), "old-grant");
+    t3.discover(&mut app, "old-grant").connected();
+    std::fs::create_dir(&path).unwrap();
+    vault.locked.store(true, Ordering::SeqCst);
+    click(&mut app, "manage");
+    click(&mut app, "disconnect");
+    t3.request(&mut app, "post /revoke")
+        .respond(200, "", json!({}));
+    wait(&mut app, |app| app.find("retry"));
+    assert!(app.find("cleanup-warning").is_some());
+    std::fs::remove_dir(&path).unwrap();
+    click(&mut app, "retry");
+    wait(&mut app, |app| app.find("retry"));
+    assert!(path.is_file());
+    let saved = dir.join("saved");
+    std::fs::rename(&path, &saved).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    vault.locked.store(false, Ordering::SeqCst);
+    click(&mut app, "retry");
+    wait(&mut app, |app| app.find("retry"));
+    assert!(vault.read(DEV.1).unwrap().is_none());
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::rename(&saved, &path).unwrap();
+    click(&mut app, "retry");
+    wait(&mut app, |app| app.find("t3"));
+    issue(t3.exchange(&mut app, DEV.0), "new-grant");
+    t3.discover(&mut app, "new-grant").connected();
+    drop(app);
+    let mut app = desktop_with_prefs(DEV, &vault, Prefs::at(&path));
+    t3.discover(&mut app, "new-grant").connected();
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
