@@ -1,3 +1,4 @@
+mod activity;
 mod brand;
 mod icons;
 pub mod theme;
@@ -85,6 +86,7 @@ pub fn window(app: &BoxApp, cx: &mut Cx<BoxApp>) -> El {
     let content = match app.page {
         Page::Home => home(app, k).key("home-page"),
         Page::Base64 => editor(app, k).key("editor"),
+        Page::Activity => activity::page(&app.activity, k),
     };
     let mut window = row()
         .key("window")
@@ -166,10 +168,10 @@ fn rail(app: &BoxApp, k: &Kit) -> El {
                 .focus_group()
                 .on_focus_group_move(|app: &mut BoxApp, item, tx| {
                     app.select(
-                        if item.index == 0 {
-                            Page::Home
-                        } else {
-                            Page::Base64
+                        match item.index {
+                            0 => Page::Home,
+                            1 => Page::Base64,
+                            _ => Page::Activity,
                         },
                         tx,
                     );
@@ -182,6 +184,10 @@ fn rail(app: &BoxApp, k: &Kit) -> El {
                 .child(
                     nav("tools", "Tools", &icons::WRENCH, Page::Base64)
                         .on_press(BoxApp::open_base64),
+                )
+                .child(
+                    nav("activity", "Agent activity", &icons::PULSE, Page::Activity)
+                        .on_press(BoxApp::open_activity),
                 ),
         )
         .child(el().grow(1.));
@@ -299,6 +305,7 @@ fn header(app: &BoxApp, k: &Kit, compact: bool, docked: bool, inset: f32) -> El 
     let title = match app.page {
         Page::Home => "Home",
         Page::Base64 => "Base64",
+        Page::Activity => "Agent activity",
     };
     let bar = row()
         .w_full()
@@ -318,7 +325,7 @@ fn header(app: &BoxApp, k: &Kit, compact: bool, docked: bool, inset: f32) -> El 
         }))
         .child(text(title).font(TITLE).color(c.text_base))
         .child(el().grow(1.));
-    if app.page == Page::Home {
+    if app.page != Page::Base64 {
         return bar;
     }
     let empty = app.result.text.is_empty();
@@ -423,35 +430,47 @@ fn direction(app: &BoxApp, k: &Kit) -> El {
 
 fn home(app: &BoxApp, k: &Kit) -> El {
     let c = &k.c;
-    let tool = button(k, "base64", "Base64")
-        .w_full()
-        .radius(k.radius.lg)
-        .px(12.)
-        .py(10.)
-        .border(1., c.border_muted)
-        .gap(12.)
-        .on_press(BoxApp::open_base64)
-        .child(
-            el().size(32., 32.)
-                .center()
-                .fill(c.surface_weak)
-                .radius(k.radius.md)
-                .child(icon(&icons::BINARY, 16.).color(c.icon_accent)),
-        )
-        .child(
-            col()
-                .grow(1.)
-                .child(
-                    text("Base64")
-                        .font(TextStyle::new(14., 700.).lh(20.))
-                        .color(c.text_base),
-                )
-                .child(
-                    text("Convert text to Base64 and back")
-                        .font(k.ty.small)
-                        .color(c.text_muted),
-                ),
-        );
+    let launch = |key, title: &'static str, subtitle: &'static str, glyph: &'static Icon| {
+        button(k, key, title)
+            .w_full()
+            .radius(k.radius.lg)
+            .px(12.)
+            .py(10.)
+            .border(1., c.border_muted)
+            .gap(12.)
+            .child(
+                el().size(32., 32.)
+                    .center()
+                    .fill(c.surface_weak)
+                    .radius(k.radius.md)
+                    .child(icon(glyph, 16.).color(c.icon_accent)),
+            )
+            .child(
+                col()
+                    .grow(1.)
+                    .child(
+                        text(title)
+                            .font(TextStyle::new(14., 700.).lh(20.))
+                            .color(c.text_base),
+                    )
+                    .child(text(subtitle).wrap().font(k.ty.small).color(c.text_muted)),
+            )
+    };
+    let tool = launch(
+        "base64",
+        "Base64",
+        "Convert text to Base64 and back",
+        &icons::BINARY,
+    )
+    .on_press(BoxApp::open_base64);
+    let activity = launch(
+        "open-activity",
+        "Agent activity",
+        "Connect to T3 Code",
+        &icons::PULSE,
+    )
+    .on_press(BoxApp::open_activity);
+    let arrow = || icon(&icons::ARROW, 16.).color(c.text_muted);
     let section = |name| {
         text(name)
             .font(k.ty.small_medium)
@@ -487,8 +506,10 @@ fn home(app: &BoxApp, k: &Kit) -> El {
                 .font(k.ty.body)
                 .color(c.text_muted),
         )
+        .child(section("Overview"))
+        .child(activity.child(arrow()))
         .child(section("Tools"))
-        .child(with_status(tool, app, k).child(icon(&icons::ARROW, 16.).color(c.text_muted)))
+        .child(with_status(tool, app, k).child(arrow()))
         .child(section("Shortcuts"))
         .child(
             col()
@@ -514,7 +535,12 @@ fn home(app: &BoxApp, k: &Kit) -> El {
                     "Copy the result",
                 )),
         );
-    col().grow(1.).w_full().center().child(intro)
+    col()
+        .grow(1.)
+        .min_h(0.)
+        .w_full()
+        .scroll(ScrollSpec::default())
+        .child(col().w_full().min_h_frac(1.).py(20.).center().child(intro))
 }
 
 fn editor(app: &BoxApp, k: &Kit) -> El {

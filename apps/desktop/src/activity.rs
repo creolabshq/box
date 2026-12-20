@@ -1,0 +1,407 @@
+mod http;
+mod oauth;
+mod store;
+
+use crate::{BoxApp, Page};
+use rune::{Chord, ChordKey, ChordMod, KeyEvent, Tx, WakeKey, prefs::Prefs};
+use rune_http::{Scheme, Url};
+use std::{
+    net::IpAddr,
+    sync::{Arc, Weak},
+    thread,
+};
+pub use store::Credentials;
+use store::{Access, Store};
+
+const TIMER: WakeKey = WakeKey::new(4);
+const KEEP_SERVER: &str = "keepServerOnPendingRemoval";
+const UNAVAILABLE: &str = "Couldn’t connect. Check the address and make sure T3 Code is running.";
+const BROWSER: &str = "Couldn’t open the approval page. Try again.";
+
+#[derive(Clone)]
+pub struct Server(String);
+
+impl Server {
+    fn parse(address: &str) -> Option<Self> {
+        let address = address.trim();
+        if address.len() > 2048 {
+            return None;
+        }
+        let url = Url::parse(address).ok()?;
+        if address.contains('#') || url.path_and_query() != "/mcp" {
+            return None;
+        }
+        let host = url.host();
+        if url.scheme() == Scheme::Http
+            && host != "localhost"
+            && !host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+        {
+            return None;
+        }
+        Some(Self(format!(
+            "{}://{}",
+            url.scheme().as_str(),
+            url.host_header()
+        )))
+    }
+
+    pub fn address(&self) -> String {
+        format!("{}/mcp", self.0)
+    }
+}
+
+#[derive(Default)]
+pub enum Screen {
+    #[default]
+    Picker,
+    Form,
+    Waiting(f64),
+    Busy,
+    Locked,
+    Connected(Connection),
+}
+
+pub struct Connection {
+    pub grant: oauth::Grant,
+    pub manage: bool,
+    pub offline: bool,
+    expires: f64,
+    next_check: f64,
+}
+
+pub struct Activity {
+    pub screen: Screen,
+    pub server: Option<Server>,
+    pub error: Option<&'static str>,
+    attempt: Arc<()>,
+    store: Store,
+    pub unconfirmed: bool,
+    pub reconnect: bool,
+    prefs: Prefs,
+}
+
+impl Default for Activity {
+    fn default() -> Self {
+        Self::new(crate::APP, Arc::new(store::Keychain), Prefs::memory())
+    }
+}
+
+impl Activity {
+    pub fn local() -> Self {
+        Self::new(
+            crate::APP,
+            Arc::new(store::Keychain),
+            Prefs::open(crate::APP.1),
+        )
+    }
+
+    pub fn new(
+        (name, service): (&'static str, &'static str),
+        credentials: Arc<dyn Credentials>,
+        prefs: Prefs,
+    ) -> Self {
+        Self {
+            screen: Screen::Picker,
+            server: None,
+            error: None,
+            attempt: Arc::new(()),
+            store: Store {
+                name,
+                service,
+                credentials,
+            },
+            unconfirmed: false,
+            reconnect: false,
+            prefs,
+        }
+    }
+
+    pub fn name(&self) -> &'static str {
+        self.store.name
+    }
+
+    pub fn focus(&self) -> &'static str {
+        match &self.screen {
+            Screen::Picker => "t3",
+            Screen::Form => "paste-mcp",
+            Screen::Waiting(_) => "cancel",
+            Screen::Busy => "activity",
+            Screen::Locked => "retry",
+            Screen::Connected(connection) if connection.manage => "disconnect",
+            Screen::Connected(_) => "manage",
+        }
+    }
+
+    pub fn shortcut(&self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        const PASTE: Chord = Chord::new(ChordKey::Char('v')).with(ChordMod::Primary);
+        if matches!(self.screen, Screen::Form) && PASTE.matches_tx(event, tx) {
+            Self::paste(tx);
+            return true;
+        }
+        false
+    }
+
+    pub fn paste(tx: &mut Tx) {
+        tx.read_clipboard(|app: &mut BoxApp, content, tx| {
+            let activity = &mut app.activity;
+            if app.page != Page::Activity || !matches!(activity.screen, Screen::Form) {
+                return;
+            }
+            activity.server = Server::parse(content.text());
+            activity.error = activity.server.is_none().then_some(
+                "Paste an HTTPS /mcp URL or a local loopback HTTP /mcp URL without credentials, a query or a fragment.",
+            );
+            tx.instant();
+        });
+    }
+}
+
+impl BoxApp {
+    pub fn restore_connection(&mut self, tx: &mut Tx) {
+        let store = self.activity.store.clone();
+        let pending = self.activity.prefs.get::<bool>(KEEP_SERVER);
+        self.show_activity(Screen::Busy, tx);
+        if !self.activity_task(
+            move |_| store.load(pending),
+            move |app, result, tx| {
+                if pending.is_some()
+                    && result.is_ok()
+                    && app.activity.prefs.remove(KEEP_SERVER).is_err()
+                {
+                    return app.show_activity(Screen::Locked, tx);
+                }
+                app.restored(result, tx);
+            },
+        ) {
+            self.show_activity(Screen::Locked, tx);
+        }
+    }
+
+    fn restored(&mut self, result: Result<Access, ()>, tx: &mut Tx) {
+        self.activity.error = None;
+        self.activity.reconnect = matches!(result, Ok(Access::Reconnect(_)));
+        match result {
+            Err(()) => self.show_activity(Screen::Locked, tx),
+            Ok(Access::None) => self.show_activity(Screen::Picker, tx),
+            Ok(Access::Reconnect(server)) => {
+                self.activity.server = Some(server);
+                self.show_activity(Screen::Form, tx);
+            }
+            Ok(Access::Active(grant)) => {
+                self.activity.server = None;
+                let expires = tx.clock() + grant.expires.saturating_sub(oauth::now()) as f64;
+                self.show_activity(
+                    Screen::Connected(Connection {
+                        grant,
+                        manage: false,
+                        offline: false,
+                        expires,
+                        next_check: tx.clock(),
+                    }),
+                    tx,
+                );
+                self.poll_activity(tx.clock(), tx);
+            }
+        }
+    }
+
+    pub fn manage_connection(&mut self, tx: &mut Tx) {
+        if let Screen::Connected(connection) = &mut self.activity.screen {
+            connection.manage = !connection.manage;
+            tx.focus(self.activity.focus(), tx.focus_visible());
+        }
+    }
+
+    fn end_connection(&mut self, disconnect: bool, tx: &mut Tx) {
+        let Screen::Connected(connection) = &self.activity.screen else {
+            return;
+        };
+        let revoke = disconnect.then(|| connection.grant.clone());
+        self.activity.attempt = Arc::new(());
+        tx.cancel_wake(TIMER);
+        let _ = self.activity.prefs.set(KEEP_SERVER, &!disconnect);
+        self.restore_connection(tx);
+        if let Some(grant) = revoke
+            && !self.activity_task(
+                move |_| grant.revoke(),
+                |app, confirmed, tx| {
+                    app.activity.unconfirmed = !confirmed;
+                    tx.instant();
+                },
+            )
+        {
+            self.activity.unconfirmed = true;
+        }
+    }
+
+    pub fn disconnect(&mut self, tx: &mut Tx) {
+        self.end_connection(true, tx);
+    }
+
+    fn connection_checked(&mut self, status: http::Status, tx: &mut Tx) {
+        let Screen::Connected(connection) = &mut self.activity.screen else {
+            return;
+        };
+        if matches!(status, http::Status::Unauthorized) {
+            return self.end_connection(false, tx);
+        }
+        connection.offline = matches!(status, http::Status::Offline);
+        connection.next_check = tx.clock() + 30.;
+        tx.wake_at_key(TIMER, connection.next_check.min(connection.expires));
+        tx.instant();
+    }
+
+    fn show_activity(&mut self, screen: Screen, tx: &mut Tx) {
+        self.activity.screen = screen;
+        if self.page == Page::Activity
+            && !matches!(tx.focused(), Some("activity" | "home" | "tools"))
+        {
+            tx.focus(self.activity.focus(), tx.focus_visible());
+        }
+        tx.instant();
+    }
+
+    fn activity_task<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce(Weak<()>) -> T + Send + 'static,
+        finish: impl FnOnce(&mut Self, T, &mut Tx) + Send + 'static,
+    ) -> bool {
+        let Some(handle) = self.handle.clone() else {
+            return false;
+        };
+        let attempt = Arc::downgrade(&self.activity.attempt);
+        thread::Builder::new()
+            .name("box-t3".into())
+            .spawn(move || {
+                let result = work(attempt.clone());
+                handle.update(move |app, tx| {
+                    if attempt.strong_count() > 0 {
+                        finish(app, result, tx);
+                    }
+                });
+            })
+            .is_ok()
+    }
+
+    pub fn authorize(&mut self, tx: &mut Tx) {
+        let Some(server) = self.activity.server.clone() else {
+            return;
+        };
+        self.activity.error = None;
+        let deadline = tx.clock() + 300.;
+        tx.wake_at_key(TIMER, deadline);
+        self.show_activity(Screen::Waiting(deadline), tx);
+        let name = self.activity.name();
+        if !self.activity_task(move |_| server.prepare(name), Self::open_approval) {
+            self.stop_approval(Some(UNAVAILABLE), tx);
+        }
+    }
+
+    fn open_approval(&mut self, approval: Option<oauth::Approval>, tx: &mut Tx) {
+        if self.poll_activity(tx.clock(), tx) {
+            return;
+        }
+        let Some(approval) = approval else {
+            return self.stop_approval(Some(UNAVAILABLE), tx);
+        };
+        let attempt = Arc::downgrade(&self.activity.attempt);
+        if tx
+            .open_url_redacted_then(&approval.url, move |app: &mut Self, result, tx| {
+                if attempt.strong_count() > 0 && result.is_err() {
+                    app.stop_approval(Some(BROWSER), tx);
+                }
+            })
+            .is_err()
+        {
+            return self.stop_approval(Some(BROWSER), tx);
+        }
+        if !self.activity_task(move |attempt| approval.wait(attempt), Self::decided) {
+            self.stop_approval(Some(UNAVAILABLE), tx);
+        }
+    }
+
+    fn decided(&mut self, decision: Option<oauth::Decision>, tx: &mut Tx) {
+        if self.poll_activity(tx.clock(), tx) {
+            return;
+        }
+        match decision {
+            Some(oauth::Decision::Denied) => {
+                self.stop_approval(Some("Access was denied in T3 Code."), tx)
+            }
+            Some(oauth::Decision::Approved(exchange)) => {
+                self.activity.attempt = Arc::new(());
+                tx.cancel_wake(TIMER);
+                self.show_activity(Screen::Busy, tx);
+                let store = self.activity.store.clone();
+                if !self.activity_task(
+                    move |_| {
+                        let grant = exchange.redeem()?;
+                        Some(if store.save(&grant).is_ok() {
+                            Ok(grant)
+                        } else {
+                            Err(grant.revoke())
+                        })
+                    },
+                    |app, result, tx| match result {
+                        Some(Ok(grant)) => app.restored(Ok(Access::Active(grant)), tx),
+                        Some(Err(revoked)) => {
+                            app.activity.unconfirmed = !revoked;
+                            app.show_activity(Screen::Locked, tx);
+                        }
+                        None => app.stop_approval(Some(UNAVAILABLE), tx),
+                    },
+                ) {
+                    self.stop_approval(Some(UNAVAILABLE), tx);
+                }
+            }
+            _ => self.stop_approval(Some(UNAVAILABLE), tx),
+        }
+    }
+
+    fn stop_approval(&mut self, error: Option<&'static str>, tx: &mut Tx) {
+        self.activity.attempt = Arc::new(());
+        self.activity.error = error;
+        tx.cancel_wake(TIMER);
+        self.show_activity(Screen::Form, tx);
+    }
+
+    pub fn cancel_approval(&mut self, tx: &mut Tx) {
+        if matches!(self.activity.screen, Screen::Waiting(_)) {
+            self.stop_approval(None, tx);
+        }
+    }
+
+    pub fn poll_activity(&mut self, now: f64, tx: &mut Tx) -> bool {
+        if let Screen::Waiting(deadline) = self.activity.screen
+            && now >= deadline
+        {
+            self.stop_approval(Some("Approval timed out. Try again."), tx);
+            return true;
+        }
+        if let Screen::Connected(connection) = &mut self.activity.screen {
+            if now >= connection.expires || oauth::now() >= connection.grant.expires {
+                self.end_connection(false, tx);
+                return true;
+            }
+            if now >= connection.next_check {
+                connection.next_check = f64::INFINITY;
+                tx.wake_at_key(TIMER, connection.expires);
+                let grant = connection.grant.clone();
+                let name = self.activity.name();
+                if !self.activity_task(
+                    move |attempt| {
+                        if attempt.strong_count() > 0 && oauth::now() < grant.expires {
+                            http::discover(name, &grant)
+                        } else {
+                            http::Status::Unauthorized
+                        }
+                    },
+                    Self::connection_checked,
+                ) {
+                    self.connection_checked(http::Status::Offline, tx);
+                }
+            }
+        }
+        false
+    }
+}

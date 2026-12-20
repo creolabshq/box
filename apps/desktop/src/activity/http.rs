@@ -1,0 +1,135 @@
+use rune_http::{Client, ClientConfig, ProxyConfig, Request, Response};
+use rune_json::{ParseOptions, Value, json, parse_owned_with, to_vec};
+use std::time::Duration;
+
+pub fn send(request: Request) -> Option<Response> {
+    let client = Client::with_config(
+        ClientConfig::new()
+            .proxy(ProxyConfig::None)
+            .timeout(Some(Duration::from_secs(10))),
+    );
+    #[cfg(target_os = "macos")]
+    let client = client.with_tls(std::sync::Arc::new(mac::Tls));
+    client.send(&request).ok()
+}
+
+pub fn json(request: Request) -> Option<Value> {
+    let response = send(request)?;
+    if !matches!(response.status(), 200 | 201) {
+        return None;
+    }
+    body(response)
+}
+
+fn body(response: Response) -> Option<Value> {
+    decode(&response.read_to_end_limited(64 * 1024).ok()?)
+}
+
+pub enum Status {
+    Online,
+    Unauthorized,
+    Offline,
+}
+
+pub fn discover(name: &str, grant: &super::oauth::Grant) -> Status {
+    const VERSION: &str = "2026-07-28";
+    let request = json!({
+        "jsonrpc":"2.0", "id":1, "method":"server/discover",
+        "params":{"_meta":{
+            "io.modelcontextprotocol/protocolVersion":VERSION,
+            "io.modelcontextprotocol/clientCapabilities":{},
+            "io.modelcontextprotocol/clientInfo":{"name":name, "version":env!("CARGO_PKG_VERSION")}
+        }}
+    });
+    let Ok(data) = to_vec(&request) else {
+        return Status::Offline;
+    };
+    let request = Request::post(grant.server.address())
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json, text/event-stream")
+        .header("MCP-Method", "server/discover")
+        .header("MCP-Protocol-Version", VERSION)
+        .header("Authorization", format!("Bearer {}", grant.token))
+        .body(data);
+    let Some(response) = send(request) else {
+        return Status::Offline;
+    };
+    if response.status() == 401
+        || response
+            .header("www-authenticate")
+            .is_some_and(|s| s.contains("error=\"invalid_token\""))
+    {
+        return Status::Unauthorized;
+    }
+    if response.status() == 200
+        && let Some(data) = body(response)
+        && data["jsonrpc"].as_str() == Some("2.0")
+        && data["id"].as_u64() == Some(1)
+        && data["result"]["supportedVersions"].as_array().is_some()
+    {
+        Status::Online
+    } else {
+        Status::Offline
+    }
+}
+
+pub fn decode(bytes: &[u8]) -> Option<Value> {
+    parse_owned_with(
+        std::str::from_utf8(bytes).ok()?,
+        ParseOptions::new().reject_duplicate_keys(true),
+    )
+    .ok()
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use rune_http::{IoStream, TlsConnector};
+    use security_framework::secure_transport::{ClientBuilder, SslProtocol, SslStream};
+    use std::{
+        io::{self, Read, Write},
+        time::Duration,
+    };
+
+    pub struct Tls;
+    struct Stream(SslStream<Box<dyn IoStream>>);
+
+    impl TlsConnector for Tls {
+        fn connect(
+            &self,
+            host: &str,
+            stream: Box<dyn IoStream>,
+        ) -> rune_http::Result<Box<dyn IoStream>> {
+            let stream = ClientBuilder::new()
+                .protocol_min(SslProtocol::TLS12)
+                .handshake(host, stream)
+                .map_err(|_| rune_http::Error::Tls("TLS handshake failed".into()))?;
+            Ok(Box::new(Stream(stream)))
+        }
+    }
+
+    impl Read for Stream {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.0.read(buf)
+        }
+    }
+
+    impl Write for Stream {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.write(buf)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush()
+        }
+    }
+
+    impl IoStream for Stream {
+        fn set_read_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
+            self.0.get_mut().set_read_timeout(timeout)
+        }
+
+        fn set_write_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
+            self.0.get_mut().set_write_timeout(timeout)
+        }
+    }
+}

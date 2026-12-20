@@ -13,9 +13,22 @@ saves no conversion history.
 3. Open Box from Applications. macOS asks you to confirm that you want to
    open an app downloaded from the internet. Click **Open**.
 
-Box opens on Home. It needs no account, no extra permissions and no other
+Box opens on Home. Base64 needs no account, extra permissions or other
 software. **Box › About Box** and the bottom of the left rail show the
 installed version. You can also open Box directly from the disk image.
+
+## Connect to T3 Code
+
+1. In T3 Code on this Mac, open **Settings → Sharing & access** and copy the MCP URL.
+2. In Box, open **Agent activity** from Home or the left rail. Choose
+   **T3 Code** and **Paste MCP URL**. Check that the server belongs to this Mac.
+3. Select **Continue in T3 Code** and approve access in your browser.
+   **Read only** is sufficient. You can keep using Base64 during approval.
+
+Open **Manage connection** to see the server and expiry date or to
+**Disconnect**. Access lasts 30 days. Box and Box Dev store separate grants
+in the local Keychain. If Box cannot confirm revocation, revoke that edition’s
+entry in T3 Code under **Settings → Sharing & access**.
 
 ## Check for updates
 
