@@ -1,14 +1,23 @@
 #![forbid(unsafe_code)]
 
+macro_rules! resource {
+    ($path:literal) => {
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../resources/",
+            $path
+        ))
+    };
+}
+
 mod appearance;
-mod conversion;
 #[cfg(test)]
 mod tests;
 mod updates;
 mod view;
 
 use appearance::Appearance;
-use conversion::{Direction, Error};
+use box_core::base64::{self, Direction, Error};
 use rune::{
     App, AppHandle, AppSpec, Chord, ChordKey, ChordMod, ClipboardContent, InputCause, KeyEvent,
     Latest, LiveRegion, TextEdit, Titlebar, Tx, WakeKey,
@@ -191,7 +200,7 @@ impl BoxApp {
         };
         let direction = self.direction;
         self.work
-            .request(input, move |input| conversion::convert(direction, &input));
+            .request(input, move |input| base64::convert(direction, &input));
         // Latest drops the request if its worker pool cannot start a thread.
         if !self.work.is_busy() {
             self.feedback = Feedback::WorkerUnavailable;
@@ -346,8 +355,8 @@ fn main() {
     handle.set_color_scheme(appearance.choice);
     // Finder uses the bundle icon. The running app follows the chosen appearance.
     if let Err(error) = rune::set_app_icon_choice(rune::AppIcon::Pair {
-        light: include_bytes!("../resources/brand/box.icns").to_vec(),
-        dark: include_bytes!("../resources/brand/box-dark.icns").to_vec(),
+        light: resource!("brand/box.icns").to_vec(),
+        dark: resource!("brand/box-dark.icns").to_vec(),
     }) {
         eprintln!("Couldn’t set the Dock icon: {error}");
     }

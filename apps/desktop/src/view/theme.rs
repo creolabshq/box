@@ -4,14 +4,14 @@ use rune_kit::{FocusRingMetrics, Kit};
 use std::sync::LazyLock;
 
 pub const FONTS: &[&[u8]] = &[
-    include_bytes!("../../resources/fonts/figtree-latin-400-normal.woff2"),
-    include_bytes!("../../resources/fonts/figtree-latin-ext-400-normal.woff2"),
-    include_bytes!("../../resources/fonts/figtree-latin-500-normal.woff2"),
-    include_bytes!("../../resources/fonts/figtree-latin-ext-500-normal.woff2"),
-    include_bytes!("../../resources/fonts/figtree-latin-600-normal.woff2"),
-    include_bytes!("../../resources/fonts/figtree-latin-ext-600-normal.woff2"),
-    include_bytes!("../../resources/fonts/figtree-latin-700-normal.woff2"),
-    include_bytes!("../../resources/fonts/figtree-latin-ext-700-normal.woff2"),
+    resource!("fonts/figtree-latin-400-normal.woff2"),
+    resource!("fonts/figtree-latin-ext-400-normal.woff2"),
+    resource!("fonts/figtree-latin-500-normal.woff2"),
+    resource!("fonts/figtree-latin-ext-500-normal.woff2"),
+    resource!("fonts/figtree-latin-600-normal.woff2"),
+    resource!("fonts/figtree-latin-ext-600-normal.woff2"),
+    resource!("fonts/figtree-latin-700-normal.woff2"),
+    resource!("fonts/figtree-latin-ext-700-normal.woff2"),
 ];
 
 // Rune reads the family name from the font tables, where all four weights use “Light”.

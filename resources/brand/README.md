@@ -23,12 +23,12 @@ For one-color use, choose the [black mark](box-mark-black.svg) or the
 Use graphite lettering on orange buttons in both appearances. Tint selected rows
 with the accent at 12% in light mode and 16% in dark mode. Pair errors with an
 explanation. Use Figtree for the interface and a monospace face for encoded text.
-The [theme](../../src/view/theme.rs) defines the UI colors and type sizes.
+The [desktop theme](../../apps/desktop/src/view/theme.rs) defines the UI colors and type sizes.
 
 The two `box-icon` PNGs are full-bleed exports of the [light](box-icon.svg) and
 [dark](box-icon-dark.svg) SVGs. The ICNS files include the macOS margin and
 rounded tile at each size. Finder uses `box.icns`. The Dock follows Box’s appearance.
 
-The [Expo pack](expo/README.md) includes iOS and Android icons, light and dark
-splash screens, editable SVGs and the Expo configuration. The Android foreground
-has additional space for the launcher mask.
+The [mobile artwork](mobile/README.md) includes iOS and Android icons, light and
+dark launch images, editable SVGs and store artwork. The native resource files
+link to these PNGs so both apps use the same exports.

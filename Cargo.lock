@@ -3,9 +3,17 @@
 version = 4
 
 [[package]]
-name = "box-app"
+name = "box-core"
+version = "0.0.0"
+dependencies = [
+ "rune-base64",
+]
+
+[[package]]
+name = "box-desktop"
 version = "0.0.1"
 dependencies = [
+ "box-core",
  "rune",
  "rune-base64",
  "rune-json",

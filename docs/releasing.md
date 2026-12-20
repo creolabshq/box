@@ -10,8 +10,8 @@ default local command `scripts/bundle` produce **Box Dev** with updates off.
 ## What the workflow does
 
 1. **Build.** A GitHub-hosted Apple Silicon runner without secrets finds the highest
-   `vX.Y.Z` tag and applies the bump. It writes X.Y.Z into `Cargo.toml`, so the bundle,
-   About Box and the rail show it. It builds the app, Rune's signing tool and the
+   `vX.Y.Z` tag and applies the bump. It writes X.Y.Z into [the desktop manifest](../apps/desktop/Cargo.toml)
+   so the bundle, About Box and the rail show it. It builds the app, Rune's signing tool and the
    `verify-manifest` example, then records the SHA-256 digest of the archive.
 2. **Sign.** This job runs only after you approve the `release` environment. It checks the
    digest and imports the Developer ID certificate into a temporary keychain. It signs the
@@ -177,7 +177,7 @@ that changing the trusted team prevents reuse. Neither app runs during the test.
 repo=creolabshq/box-release-test
 UPDATE_PUBLIC_KEY="$(gh variable get UPDATE_PUBLIC_KEY -R "$repo")" \
 APPLE_TEAM_ID="$(gh variable get APPLE_TEAM_ID -R "$repo")" \
-  cargo test --locked --release --features acceptance stage_box_dev_release -- --ignored
+  cargo test --locked -p box-desktop --release --features acceptance stage_box_dev_release -- --ignored
 ```
 
 ### Accept installation, updates and recovery

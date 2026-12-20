@@ -66,10 +66,10 @@ jobs:
           UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          # The bundle, About Box and the rail all take their version from Cargo.toml.
-          sed -i '' "s/^version = \".*\"$/version = \"$VERSION\"/" Cargo.toml
+          # Only the desktop package takes the release version.
+          sed -i '' "s/^version = \".*\"$/version = \"$VERSION\"/" apps/desktop/Cargo.toml
           cargo update --workspace
-          [ "$(cargo pkgid | sed 's/.*[#@]//')" = "$VERSION" ]
+          [ "$(cargo pkgid --locked -p box-desktop | sed 's/.*[#@]//')" = "$VERSION" ]
           scripts/bundle "$EDITION"
           scripts/check-bundle "target/$APP.app"
       - name: Build the release tools
@@ -78,7 +78,7 @@ jobs:
           rev=$(grep -o 'anomalyco/rune?rev=[0-9a-f]*' Cargo.lock | sort -u | cut -d = -f 2)
           cargo install --locked --git https://github.com/anomalyco/rune --rev "$rev" \
             rune-update --no-default-features --features manifest-sign --bin rune-update-sign --root target/tools
-          cargo build --locked --release --example verify-manifest
+          cargo build --locked -p box-desktop --release --target aarch64-apple-darwin --example verify-manifest
       - name: Archive the build
         id: archive
         env:

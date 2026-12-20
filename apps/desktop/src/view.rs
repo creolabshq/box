@@ -2,8 +2,8 @@ mod brand;
 mod icons;
 pub mod theme;
 
-use crate::conversion::{Direction, Error};
 use crate::{BoxApp, Feedback, Page};
+use box_core::base64::{Direction, Error};
 use rune::edit::TextSubstitutions;
 use rune::{
     Color, ColorScheme, Cx, El, FocusGroupAxis, Icon, LiveRegion, ScrollSpec, Shadow, TextStyle,

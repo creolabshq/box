@@ -1,5 +1,2 @@
-[build]
-target = "aarch64-apple-darwin"
-
 [env]
 MACOSX_DEPLOYMENT_TARGET = "15.0"

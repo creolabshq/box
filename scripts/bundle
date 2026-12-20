@@ -28,12 +28,12 @@ if [ -n "$features" ]; then
 fi
 
 target=aarch64-apple-darwin
-cargo build --locked --release --target "$target" --target-dir target --features "$features"
-version=$(cargo pkgid --locked | sed 's/.*[#@]//')
+cargo build --locked -p box-desktop --release --target "$target" --target-dir target --features "$features"
+version=$(cargo pkgid --locked -p box-desktop | sed 's/.*[#@]//')
 app="target/$name.app"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
-install -m 755 "target/$target/release/box-app" "$contents/MacOS/$name"
+install -m 755 "target/$target/release/box-desktop" "$contents/MacOS/$name"
 install -m 644 resources/*.txt "$contents/Resources/"
 install -m 644 resources/brand/box.icns "$contents/Resources/"
 cat >"$contents/Info.plist" <<PLIST
