@@ -31,6 +31,21 @@ An agent that another agent asks to handle part of the work in a **main thread**
 A **main thread** is inactive when it reports neither work in progress nor a pending request for user input.
 It can be inactive while a **subagent** is still working.
 
+**Machine**
+
+A computer that runs T3 Code: this Mac, or one linked to it.
+_Avoid_: environment, host
+
+**Check**
+
+One read of a **machine**’s projects and **main threads**.
+_Avoid_: poll, sync
+
+**Last known**
+
+What Box shows for a **machine** whose latest complete **check** is no longer current: that check’s result, with its time.
+_Avoid_: stale, saved, cached
+
 ### Distribution
 
 **Release**
