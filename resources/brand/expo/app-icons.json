@@ -1,0 +1,36 @@
+{
+  "expo": {
+    "icon": "./assets/box/icon.png",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "icon": {
+        "light": "./assets/box/icon.png",
+        "dark": "./assets/box/ios-dark.png",
+        "tinted": "./assets/box/ios-tinted.png"
+      }
+    },
+    "android": {
+      "icon": "./assets/box/icon.png",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/box/android-foreground.png",
+        "monochromeImage": "./assets/box/android-monochrome.png",
+        "backgroundColor": "#F7F6F1"
+      }
+    },
+    "plugins": [
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/box/splash.png",
+          "imageWidth": 128,
+          "resizeMode": "contain",
+          "backgroundColor": "#F7F6F1",
+          "dark": {
+            "image": "./assets/box/splash-dark.png",
+            "backgroundColor": "#1B1B1B"
+          }
+        }
+      ]
+    ]
+  }
+}

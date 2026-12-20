@@ -152,7 +152,7 @@ fn appearance_follows_the_current_system_only_without_an_override() {
             app.frame(0.);
             let copy = app.find_by_role("button", "Copy result").unwrap();
             let dark = override_dark.unwrap_or(system_dark);
-            assert_eq!(copy.fill, view::theme::neutral(dark).c.bg_accent);
+            assert_eq!(copy.fill, view::theme::kit(dark).c.bg_accent);
         }
     }
     std::fs::remove_dir_all(dir).unwrap();
@@ -183,9 +183,31 @@ fn embedded_figtree_covers_both_subsets_at_every_weight() {
 }
 
 #[test]
+fn accent_controls_keep_their_contrast_in_both_appearances() {
+    use rune::Color;
+    use rune_kit::over;
+
+    let contrast = |fg: Color, bg: Color| {
+        let (a, b) = (fg.luminance(), bg.luminance());
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    };
+    for dark in [false, true] {
+        let c = &view::theme::kit(dark).c;
+        let selected = over(c.surface_weak, c.page);
+        for overlay in [Color::TRANSPARENT, c.hover, c.pressed] {
+            assert!(contrast(c.submit_fg, over(overlay, c.bg_accent)) >= 4.5);
+            assert!(contrast(c.text_accent, over(overlay, selected)) >= 4.5);
+        }
+        for surface in [c.page, c.bg_base] {
+            assert!(contrast(c.border_focus, surface) >= 3.);
+        }
+    }
+}
+
+#[test]
 fn disabled_copy_dims_the_entire_button_in_both_appearances() {
     let mut app = open_tool();
-    for (dark, accent) in [(false, 0x1b1b1b), (true, 0xf1f1f1)] {
+    for (dark, accent) in [(false, 0xff5015), (true, 0xff632a)] {
         app.set_system_dark(dark);
         app.frame(0.);
         app.settle_all();

@@ -344,6 +344,13 @@ fn main() {
     let handle = app.handle();
     let appearance = Appearance::load(rune::prefs::Prefs::open(id));
     handle.set_color_scheme(appearance.choice);
+    // Finder uses the bundle icon. The running app follows the chosen appearance.
+    if let Err(error) = rune::set_app_icon_choice(rune::AppIcon::Pair {
+        light: include_bytes!("../resources/brand/box.icns").to_vec(),
+        dark: include_bytes!("../resources/brand/box-dark.icns").to_vec(),
+    }) {
+        eprintln!("Couldn’t set the Dock icon: {error}");
+    }
     let state = BoxApp {
         handle: Some(handle),
         appearance,

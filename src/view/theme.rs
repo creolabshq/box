@@ -1,4 +1,4 @@
-//! Astryx Neutral at 6319853, in logical points. See docs/research/rune-window.md.
+//! Box colors and type, with the layout metrics from variant D.
 use rune::{Color, TextStyle};
 use rune_kit::{FocusRingMetrics, Kit};
 use std::sync::LazyLock;
@@ -26,7 +26,7 @@ pub const FOCUS: FocusRingMetrics = FocusRingMetrics {
     offset: 3.,
 };
 
-pub fn neutral(dark: bool) -> &'static Kit {
+pub fn kit(dark: bool) -> &'static Kit {
     static LIGHT: LazyLock<Kit> = LazyLock::new(|| palette(false));
     static DARK: LazyLock<Kit> = LazyLock::new(|| palette(true));
     if dark { &DARK } else { &LIGHT }
@@ -36,22 +36,24 @@ fn palette(dark: bool) -> Kit {
     let mut k = Kit::neutral(dark);
     let color = |light, night| Color::srgb(if dark { night } else { light });
     let c = &mut k.c;
-    c.page = color(0xf1f1f1, 0x1b1b1b);
-    c.bg_base = color(0xffffff, 0x262626);
-    c.text_base = color(0x000000, 0xffffff);
-    c.text_muted = color(0x474747, 0x9e9e9e);
-    c.bg_accent = color(0x1b1b1b, 0xf1f1f1);
-    c.submit_fg = color(0xffffff, 0x111111);
-    c.border_focus = c.bg_accent;
-    c.border_base = color(0xd4d4d4, 0x525252);
-    c.border_muted = Color::srgba(if dark { 0xffffff1a } else { 0x00000014 });
-    // Accent-muted is shared by selection and the inset field ring.
-    c.surface_weak = Color::srgba(if dark { 0xffffff0c } else { 0x0000000e });
-    c.bg_button_neutral = Color::srgba(if dark { 0xffffff1a } else { 0x0000000f });
-    c.hover = c.text_base.alpha(13. / 255.);
-    c.pressed = c.text_base.alpha(26. / 255.);
+    c.page = color(0xf7f6f1, 0x1b1b1b);
+    c.bg_base = color(0xffffff, 0x242424);
+    c.text_base = color(0x1b1b1b, 0xf7f6f1);
+    c.text_muted = color(0x585751, 0xb5b3ac);
+    c.bg_accent = color(0xff5015, 0xff632a);
+    // Both oranges need dark lettering. Small foreground accents need more contrast.
+    c.submit_fg = Color::srgb(0x1b1b1b);
+    c.text_accent = color(0x983400, 0xff9868);
+    c.icon_accent = c.text_accent;
+    c.border_focus = color(0xd9460b, 0xff632a);
+    c.surface_weak = c.bg_accent.alpha(if dark { 0.16 } else { 0.12 });
+    c.border_base = color(0xcfcdc6, 0x595853);
+    c.border_muted = c.text_base.alpha(if dark { 0.12 } else { 0.10 });
+    c.bg_button_neutral = c.text_base.alpha(if dark { 0.10 } else { 0.06 });
+    c.hover = c.text_base.alpha(0.05);
+    c.pressed = c.text_base.alpha(0.09);
     c.scrim = Color::BLACK.alpha(0.25);
-    c.danger.fg = color(0xc0262c, 0xffaea7);
+    c.danger.fg = color(0xb51b3d, 0xff93a7);
     c.danger.border = c.danger.fg;
     c.danger.icon = c.danger.fg;
     k.ty.body = TextStyle::new(14., 400.).lh(20.);
