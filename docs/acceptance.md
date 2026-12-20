@@ -21,7 +21,10 @@ the two test switches below. `scripts/check-bundle` fails if `Box.app` contains 
 3. Publish **A = 0.0.2**: run the workflow with `patch` and approve the `release`
    environment. Do not publish B yet.
 4. Prepare a clean Apple Silicon VM with macOS 15 or 26, no developer tools and no Box
-   Dev. Save it as a snapshot. Start each case below from this snapshot.
+   Dev. Save it as a snapshot. Start each case below from this snapshot. With Tart, clone
+   `ghcr.io/cirruslabs/macos-tahoe-vanilla` and run `sudo spctl --global-enable` and
+   `defaults delete -g AppleKeyboardUIMode` in it before you save it. The image turns off
+   Gatekeeper and turns on full keyboard navigation.
 
 To install A in a case, open this link in Safari, open the downloaded DMG, drag **Box Dev**
 onto **Applications**, then open Box Dev from Applications:
@@ -47,13 +50,24 @@ To see the version of another copy, run `defaults read "<copy>/Contents/Info"
 CFBundleShortVersionString`. Box Dev deletes copies that a stopped update left behind when
 it checks for updates, ten seconds after it opens. Look for them before you open Box Dev.
 
+If you reach the VM through Screen Sharing, turning off its network also ends the session.
+Block the internet and keep Tart's local network instead. `sudo pfctl -d` turns the
+internet back on:
+
+```sh
+printf 'block drop out quick inet to ! 192.168.64.0/24\nblock drop out quick inet6 all\n' | sudo pfctl -q -e -f -
+```
+
 ## 1. Install A
 
 1. Install A. Expect only the standard macOS confirmation for an app downloaded from the
    internet. Home opens. **Box Dev › About Box Dev** and the bottom of the rail show 0.0.2.
 2. Turn off the network. Run the seven examples of the
    [specification](https://github.com/creolabshq/box/issues/14) in Base64, and compare the
-   exact clipboard bytes, including the combining mark, CRLF and `A\0B`.
+   exact clipboard bytes, including the combining mark, CRLF and `A\0B`. Turn off the
+   shared clipboard of Screen Sharing. Put an input on the clipboard with `printf`, for
+   example `printf 'e\xcc\x81\r\n\xf0\x9f\x99\x82\r\n' | pbcopy`, paste it, copy the result
+   and run `pbpaste | xxd`.
 3. Do the checks in *Packaged app on Apple Silicon* of the specification: both
    appearances against variant D, with and without Increase Contrast, the drawer at 639 and
    640 pt, keyboard navigation, VoiceOver, repeated copies, error timing, privacy and
@@ -154,25 +168,29 @@ After 4c and 4d, also reinstall A from its DMG. It must open.
 
 Record the date, the macOS version and the Box Dev commit. Write *Pass* or what you saw.
 
+Run of 2026-12-20: macOS 26.6.2 (25G83) in a Tart VM, Box Dev `24fb61b`, A from release
+run 50597205389. The owner stopped after case 1 and accepted cases 2 to 4 on the automated
+tests.
+
 | Case | Observed |
 | --- | --- |
-| 1. Install A | Not run |
-| 2a. Ready action | Not run |
-| 2b. Restart from the rail | Not run |
-| 2c. Restart from the alert | Not run |
-| 2d. Later, close, then quit | Not run |
-| 3a. Offline | Not run |
-| 3b. Failed ZIP download | Not run |
-| 3c. Read-only copy | Not run |
-| 3d. Older latest | Not run |
-| 3e. Lower sequence | Not run |
-| 3f. Altered ZIP | Not run |
-| 3g. Wrong key | Not run |
-| 3h. Wrong identity or target | Not run |
-| 3i. Staged app changed | Not run |
-| 3j. Same sequence, new bytes | Not run |
-| 4a. No first frame | Not run |
-| 4b. Two failed swaps | Not run |
-| 4c. Failed rollback | Not run |
-| 4d. Interruption | Not run |
-| 4e. Update on quit does not open | Not run |
+| 1. Install A | Pass for steps 1 to 3. Not run: step 4, Box beside Box Dev (no Box release yet) and the missing announcement after a failed clipboard write. |
+| 2a. Ready action | Not run. Accepted on the automated tests. |
+| 2b. Restart from the rail | Not run. Accepted on the automated tests. |
+| 2c. Restart from the alert | Not run. Accepted on the automated tests. |
+| 2d. Later, close, then quit | Not run. Accepted on the automated tests. |
+| 3a. Offline | Not run. Accepted on the automated tests. |
+| 3b. Failed ZIP download | Not run. Accepted on the automated tests. |
+| 3c. Read-only copy | Not run. Accepted on the automated tests. |
+| 3d. Older latest | Not run. Accepted on the automated tests. |
+| 3e. Lower sequence | Not run. Accepted on the automated tests. |
+| 3f. Altered ZIP | Not run. Accepted on the automated tests. |
+| 3g. Wrong key | Not run. Accepted on the automated tests. |
+| 3h. Wrong identity or target | Not run. Accepted on the automated tests. |
+| 3i. Staged app changed | Not run. Accepted on the automated tests. |
+| 3j. Same sequence, new bytes | Not run. Accepted on the automated tests. |
+| 4a. No first frame | Not run. Accepted on the automated tests. |
+| 4b. Two failed swaps | Not run. Accepted on the automated tests. |
+| 4c. Failed rollback | Not run. Accepted on the automated tests. |
+| 4d. Interruption | Not run. Accepted on the automated tests. |
+| 4e. Update on quit does not open | Not run. Accepted on the automated tests. |

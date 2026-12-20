@@ -141,7 +141,9 @@ its own `release` environment and test key. Only Box Dev, its test feed and its 
 take part. Box releases and installed copies of Box stay unchanged.
 
 1. Push the commit to rehearse to the test repository's `main`:
-   `git push git@github.com:creolabshq/box-release-test.git HEAD:main`.
+   `git push --force git@github.com:creolabshq/box-release-test.git HEAD:main`.
+   Its `main` only holds what you rehearse, so `--force` is safe when an earlier
+   rehearsal or a squash merge left a different history.
 2. Run the workflow in the test repository. It builds **Box Dev**, and its manifest URLs
    point into the test repository.
 3. To republish a version for a rejection test, delete the release and its tag:
