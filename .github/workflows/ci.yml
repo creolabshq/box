@@ -20,8 +20,12 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-bin: false
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked --release
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace --release --target aarch64-apple-darwin
+      - name: Build the shared core for iOS and Android
+        run: |
+          rustup target add aarch64-apple-ios aarch64-linux-android
+          cargo build --locked -p box-core --target aarch64-apple-ios --target aarch64-linux-android
       - run: scripts/test-next-version
       - run: scripts/bundle
       - run: scripts/check-bundle

@@ -1,0 +1,27 @@
+[package]
+name = "box-desktop"
+version = "0.0.1"
+edition.workspace = true
+publish.workspace = true
+
+[features]
+distribution = []
+# Acceptance builds of Box Dev also read Rune's fault plans from `RUNE_UPDATE_FAULT_PLAN`.
+acceptance = ["rune-update/test-hooks"]
+
+[dependencies]
+box-core.workspace = true
+rune-base64.workspace = true
+rune-json.workspace = true
+rune-kit.workspace = true
+rune-objc = { workspace = true, features = ["app-kit", "foundation"] }
+rune-update = { workspace = true, features = ["ed25519", "in-app", "net"] }
+
+[dependencies.rune]
+workspace = true
+# AAT shapes joined Apple emoji. Metal needs layer-effects to dim a whole disabled control.
+features = ["aat", "accessibility", "json", "layer-effects", "macos-standard-menus", "metal-backend", "png", "svg", "text-edit", "woff2"]
+
+# Only tests sign manifests.
+[dev-dependencies]
+rune-update = { workspace = true, features = ["manifest-sign"] }

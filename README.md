@@ -60,6 +60,32 @@ quit: if the update does not open, Box reopens the earlier version and stops
 offering that release automatically. If you quit first, Box installs the
 update again without that check.
 
+## Repository layout
+
+The [Cargo workspace](Cargo.toml) builds the macOS app and the shared Rust
+library. Keep each tool's rules in the library so [native clients](docs/adr/0002-native-clients.md)
+can use the same implementation.
+
+| Path | Contents |
+| --- | --- |
+| [`crates/core`](crates/core) | `box-core` runs Base64 conversions and their tests without a window or a macOS SDK. |
+| [`apps/desktop`](apps/desktop) | `box-desktop` owns the Rune UI, clipboard, preferences and macOS updates. |
+| [`apps/ios`](apps/ios) | Xcode asset catalog for the native iOS client. |
+| [`apps/android`](apps/android) | Android launcher and startup resources for the native Android client. |
+| [`apps/cli`](apps/cli) | Reserved for a possible command-line client. |
+| [`resources/brand`](resources/brand) | Shared artwork, colors and [mobile previews](resources/brand/mobile). |
+
+Only the macOS app runs today. The mobile directories contain resources for
+the future clients. Their PNGs link to the same files in the repository.
+
+To test the portable code alone, run `cargo test --locked -p box-core`.
+To build it for ARM64 phones, run
+
+```sh
+rustup target add aarch64-apple-ios aarch64-linux-android
+cargo build --locked -p box-core --target aarch64-apple-ios --target aarch64-linux-android
+```
+
 ## Build and open Box Dev
 
 Box Dev runs beside Box under its own identity. The default build below
@@ -107,8 +133,8 @@ to discard the buffer.
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked --release
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace --release --target aarch64-apple-darwin
 scripts/test-next-version
 scripts/bundle
 scripts/check-bundle
