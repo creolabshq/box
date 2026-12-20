@@ -21,7 +21,7 @@ git = "https://github.com/anomalyco/rune"
 rev = "76a20d06238f66ee9251c3a369fa5b54dc1e0a2e"
 default-features = false
 # AAT shapes joined Apple emoji. Metal needs layer-effects to dim a whole disabled control.
-features = ["aat", "accessibility", "icons", "json", "layer-effects", "macos-standard-menus", "metal-backend", "png", "text-edit", "woff2"]
+features = ["aat", "accessibility", "json", "layer-effects", "macos-standard-menus", "metal-backend", "png", "svg", "text-edit", "woff2"]
 
 # Only tests sign manifests.
 [dev-dependencies]

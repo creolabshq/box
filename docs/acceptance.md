@@ -72,10 +72,13 @@ printf 'block drop out quick inet to ! 192.168.64.0/24\nblock drop out quick ine
    the result and check the Base64 with `pbpaste`. Then clear the input, choose Decode,
    paste, copy the result and run `pbpaste | xxd -p`. It must show the input bytes, here
    `65cc810d0af09f99820d0a`. For `A\0B`, decode `QQBC` and expect `410042`.
-3. Do the checks in *Packaged app on Apple Silicon* of the specification: both
-   appearances against variant D, with and without Increase Contrast, the drawer at 639 and
-   640 pt, keyboard navigation, VoiceOver, repeated copies, error timing, privacy and
-   appearance after a relaunch. If a Box release is available, install Box beside Box Dev
+3. Do the checks in *Packaged app on Apple Silicon* of the specification. Compare the
+   layout with variant D in both appearances, with and without Increase Contrast. Check
+   the [Box colors](../resources/brand/README.md), the logo on Home and in the rail,
+   orange actions and focus, and red errors.
+   The Dock icon follows the app appearance. Finder uses the light icon. Check the drawer
+   at 639 and 640 pt, keyboard navigation, VoiceOver, repeated copies, error timing, privacy
+   and appearance after a relaunch. If a Box release is available, install Box beside Box Dev
    and check that their preferences and updates stay separate.
 4. Quit Box Dev and open the copy in the DMG window. It opens too.
 

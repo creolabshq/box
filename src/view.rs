@@ -1,3 +1,4 @@
+mod brand;
 mod icons;
 pub mod theme;
 
@@ -9,7 +10,7 @@ use rune::{
     Tx, col, el, icon, row, text, text_input,
 };
 use rune_kit::Kit;
-use theme::{FOCUS, TITLE, neutral};
+use theme::{FOCUS, TITLE};
 
 const RAIL: f32 = 76.;
 const DRAWER: f32 = 200.;
@@ -41,15 +42,6 @@ fn option(k: &Kit, key: &'static str, label: &'static str, selected: bool) -> El
     }
 }
 
-fn mark(k: &Kit, size: f32, radius: f32) -> El {
-    el().size(size, size)
-        .center()
-        .radius(radius)
-        .fill(k.c.bg_accent)
-        .child(icon(&icons::BOX, size * 0.55).color(k.c.submit_fg))
-        .a11y_hidden()
-}
-
 /// What a conversion error tells the user, without quoting the input.
 pub fn explain(error: Error) -> &'static str {
     match error {
@@ -78,7 +70,7 @@ fn shown_error(app: &BoxApp) -> Option<Error> {
 }
 
 pub fn window(app: &BoxApp, cx: &mut Cx<BoxApp>) -> El {
-    let k = neutral(match app.appearance.choice {
+    let k = theme::kit(match app.appearance.choice {
         ColorScheme::System => cx.system_dark(),
         ColorScheme::Light => false,
         ColorScheme::Dark => true,
@@ -153,7 +145,11 @@ fn rail(app: &BoxApp, k: &Kit) -> El {
         option(k, key, name, selected)
             .size(44., 40.)
             .help(name)
-            .child(icon(glyph, 18.).color(if selected { c.text_base } else { c.text_muted }))
+            .child(icon(glyph, 18.).color(if selected {
+                c.icon_accent
+            } else {
+                c.text_muted
+            }))
     };
     let rail = col()
         .w(RAIL)
@@ -162,7 +158,7 @@ fn rail(app: &BoxApp, k: &Kit) -> El {
         .fill(c.page)
         .pb(14.)
         .child(el().w_full().h(HEADER).window_drag())
-        .child(el().pt(4.).pb(16.).child(mark(k, 36., k.radius.md)))
+        .child(el().h(56.).pb(12.).center().child(brand::mark(k.dark)))
         .child(
             col()
                 .role("listbox")
@@ -252,8 +248,13 @@ fn drawer(app: &BoxApp, k: &Kit, inset: f32) -> El {
         .px(8.)
         .gap(8.)
         .on_press(BoxApp::open_base64)
-        .child(icon(&icons::BINARY, 16.).color(c.text_base))
-        .child(text("Base64").font(k.ty.body).color(c.text_base).grow(1.));
+        .child(icon(&icons::BINARY, 16.).color(c.icon_accent))
+        .child(
+            text("Base64")
+                .font(k.ty.body_medium)
+                .color(c.text_accent)
+                .grow(1.),
+        );
     col()
         .key("drawer")
         .w(DRAWER)
@@ -433,9 +434,9 @@ fn home(app: &BoxApp, k: &Kit) -> El {
         .child(
             el().size(32., 32.)
                 .center()
-                .fill(c.bg_button_neutral)
+                .fill(c.surface_weak)
                 .radius(k.radius.md)
-                .child(icon(&icons::BINARY, 16.).color(c.text_base)),
+                .child(icon(&icons::BINARY, 16.).color(c.icon_accent)),
         )
         .child(
             col()
@@ -480,13 +481,7 @@ fn home(app: &BoxApp, k: &Kit) -> El {
         .max_w(520.)
         .px(24.)
         .gap(8.)
-        .child(mark(k, 40., k.radius.lg))
-        .child(
-            text("Box")
-                .font(TextStyle::new(20., 600.).lh(28.))
-                .color(c.text_base)
-                .pt(8.),
-        )
+        .child(brand::wordmark(k.dark))
         .child(
             text("Everyday tools, one click away.")
                 .font(k.ty.body)
@@ -612,10 +607,16 @@ fn field(
                 .w_full()
                 .min_h_frac(1.)
                 .wrap_anywhere()
+                .caret(c.border_focus, c.bg_accent.alpha(0.30))
                 .color(c.text_base),
         );
     if focused {
-        viewport = viewport.border(2., c.surface_weak);
+        let ring = if error.is_some() {
+            c.danger.border.alpha(0.16)
+        } else {
+            c.surface_weak
+        };
+        viewport = viewport.border(2., ring);
     } else {
         viewport = viewport
             .border(2., Color::TRANSPARENT)
