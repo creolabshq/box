@@ -26,6 +26,11 @@ A conversation that represents one item of work, including the work of its **sub
 
 An agent that another agent asks to handle part of the work in a **main thread**.
 
+**Inactive main thread**
+
+A **main thread** is inactive when it reports neither work in progress nor a pending request for user input.
+It can be inactive while a **subagent** is still working.
+
 ### Distribution
 
 **Release**
