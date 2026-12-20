@@ -142,6 +142,16 @@ take part. Box releases and installed copies of Box stay unchanged.
 
 1. Push the commit to rehearse to the test repository's `main`:
    `git push git@github.com:creolabshq/box-release-test.git HEAD:main`.
+   If Git refuses it because an earlier rehearsal or a squash merge left a different
+   history, make sure no rehearsal is running there. Then replace that history, but only if
+   it has not changed since you fetched it:
+
+   ```sh
+   test=git@github.com:creolabshq/box-release-test.git
+   git fetch "$test" main
+   git push --force-with-lease=main:"$(git rev-parse FETCH_HEAD)" "$test" HEAD:main
+   ```
+
 2. Run the workflow in the test repository. It builds **Box Dev**, and its manifest URLs
    point into the test repository.
 3. To republish a version for a rejection test, delete the release and its tag:
