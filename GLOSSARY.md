@@ -16,6 +16,16 @@ The section of the navigation that lists each available **tool**.
 
 A utility for a single task. Encoding and decoding Base64 strings are two operations of the same **tool**.
 
+### Agent activity
+
+**Main thread**
+
+A conversation that represents one item of work, including the work of its **subagents**.
+
+**Subagent**
+
+An agent that another agent asks to handle part of the work in a **main thread**.
+
 ### Distribution
 
 **Release**
