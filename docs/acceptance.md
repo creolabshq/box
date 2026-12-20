@@ -51,9 +51,10 @@ CFBundleShortVersionString`. Box Dev deletes copies that a stopped update left b
 it checks for updates, ten seconds after it opens. Look for them before you open Box Dev.
 
 When a case tells you to turn off the network and you reach the VM through Screen Sharing,
-turning off its network also ends the session. Block the internet and keep Tart's local
-network instead. This also drops connections that are already open. `sudo pfctl -d` turns
-the internet back on:
+turning off its network also ends the session. Block the internet and keep the local
+network of Tart's default NAT mode, where Screen Sharing reaches the VM over IPv4, instead.
+This also drops connections that are already open. `sudo pfctl -d` turns the internet back
+on:
 
 ```sh
 printf 'block drop out quick inet to ! 192.168.64.0/24\nblock drop out quick inet6 all\n' | sudo pfctl -q -e -F states -f -
@@ -67,8 +68,10 @@ printf 'block drop out quick inet to ! 192.168.64.0/24\nblock drop out quick ine
    [specification](https://github.com/creolabshq/box/issues/14) in Base64, and compare the
    exact clipboard bytes, including the combining mark, CRLF and `A\0B`. Turn off the
    shared clipboard of Screen Sharing. Put an input on the clipboard with `printf`, for
-   example `printf 'e\xcc\x81\r\n\xf0\x9f\x99\x82\r\n' | pbcopy`, paste it, copy the result
-   and run `pbpaste | xxd`.
+   example `printf 'e\xcc\x81\r\n\xf0\x9f\x99\x82\r\n' | pbcopy`. Paste it in Encode, copy
+   the result and check the Base64 with `pbpaste`. Then clear the input, choose Decode,
+   paste, copy the result and run `pbpaste | xxd`. It must show the input bytes. For
+   `A\0B`, decode `QQBC` and expect `41 00 42`.
 3. Do the checks in *Packaged app on Apple Silicon* of the specification: both
    appearances against variant D, with and without Increase Contrast, the drawer at 639 and
    640 pt, keyboard navigation, VoiceOver, repeated copies, error timing, privacy and
