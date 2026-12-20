@@ -1,0 +1,641 @@
+<!doctype html>
+<!-- Throwaway prototype for [How should Kanban and list fit into Box?](https://github.com/creolabshq/box/issues/38).
+     Selected A (rail) so requests come first and status columns have the full width beside the rail.
+     Start with Kanban and remember the last view. Click or Return tries to open current and last-known threads.
+     Open this file directly. Compare ?variant=A with B (Tools) and C (Home).
+     The demo keeps choices in memory. All machines, times, refreshes and launches are fictional. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Box · Agent activity prototype</title>
+<style>
+@font-face{font-family:Figtree;src:url(../../resources/fonts/figtree-latin-400-normal.woff2)}
+@font-face{font-family:Figtree;font-weight:500;src:url(../../resources/fonts/figtree-latin-500-normal.woff2)}
+@font-face{font-family:Figtree;font-weight:600;src:url(../../resources/fonts/figtree-latin-600-normal.woff2)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+:root{color-scheme:light dark}
+body{margin:0;font:14px/20px Figtree,-apple-system,system-ui,sans-serif}
+button,select,input{font:inherit;color:inherit}
+button{border:none;background:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:10px;padding:0 10px;min-height:32px;cursor:pointer;text-align:left}
+button:hover{background-color:var(--hover)}
+button:active{background-color:var(--fill)}
+:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+svg{width:16px;height:16px;flex:none;vertical-align:middle}
+h1,h2,h3,p{margin:0;font:inherit}
+h1,h2,h3,b,strong{font-weight:600}
+small,.small{font-size:12px;line-height:18px;color:var(--muted)}
+.spacer{flex:1}
+.icon{padding:0;width:32px;flex:none}
+#demo{max-width:1000px;margin:8px auto 0}
+#demo.narrow{max-width:460px}
+#window{
+  --page:light-dark(#f7f6f1,#1b1b1b);--base:light-dark(#fff,#242424);
+  --text:light-dark(#1b1b1b,#f7f6f1);--muted:light-dark(#585751,#b5b3ac);
+  --accent:light-dark(#983400,#ff9868);--ring:light-dark(#d9460b,#ff632a);
+  --weak:light-dark(#ff50151f,#ff632a29);--line:light-dark(#1b1b1b1a,#f7f6f11f);
+  --fill:light-dark(#1b1b1b0f,#f7f6f11a);--hover:light-dark(#1b1b1b0c,#f7f6f10d);
+  --green:light-dark(#23714e,#80d4a9);--blue:light-dark(#415fb0,#9ebaff);
+  --red:light-dark(#b51b3d,#ff93a7);--lane:color-mix(in srgb,var(--page) 72%,var(--base));
+  display:flex;height:620px;container:window/inline-size;position:relative;
+  border-radius:12px;overflow:hidden;background:var(--base);color:var(--text);
+  box-shadow:0 0 0 1px #8886,0 5px 16px #0001;-webkit-font-smoothing:antialiased
+}
+.narrow #window{height:400px}
+@media(min-width:1000px){#window{height:680px}}
+.rail,.drawer{display:flex;flex-direction:column;flex:none;background:var(--page);border-right:1px solid var(--line)}
+.rail{width:76px;align-items:center;gap:6px;padding-bottom:14px}
+.lights{display:flex;gap:7px;align-items:center;height:52px}
+.lights i{width:12px;height:12px;border-radius:50%;background:#ff5f57;box-shadow:inset 0 0 0 .5px #0003}
+.lights i:nth-child(2){background:#febc2e}
+.lights i:last-child{background:#28c840}
+.mark{width:32px;margin:2px 0 14px}
+.rail button{width:44px;height:40px;color:var(--muted)}
+.rail svg{width:18px;height:18px}
+.rail small{margin-top:auto}
+.drawer{width:200px;padding:0 10px}
+.drawer h2{padding:16px 8px}
+.drawer button{justify-content:start;padding:0 8px;gap:8px}
+#window [aria-current=page]{background:var(--weak);color:var(--accent);font-weight:500}
+.scrim{position:absolute;inset:0 0 0 76px;background:#0004;z-index:3;border-radius:0}
+#page{flex:1;display:flex;flex-direction:column;container:page/inline-size}
+header,.toolbar,.segment,.machine,.sources,.lane h3,.meta,.line,.group,.notice,.shortcuts{display:flex;align-items:center;gap:8px}
+header{height:52px;flex:none;padding:0 12px;border-bottom:1px solid var(--line)}
+header h1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.toolbar{gap:4px}
+.segment{background:var(--fill);border-radius:10px;padding:2px;gap:2px;margin-right:4px}
+.segment button{font-weight:500;padding:0 10px;min-height:28px;border-radius:8px;color:var(--muted)}
+.segment [aria-checked=true]{color:var(--text);background:light-dark(white,#ffffff29);box-shadow:0 1px 2px #0002}
+.sources{padding:12px 16px;gap:12px 24px;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.machine{font-size:13px;line-height:18px}
+.machine svg{color:var(--muted)}
+.machine.offline svg{color:var(--accent)}
+.machine small{font-variant-numeric:tabular-nums}
+.machine b{font-weight:500}
+#scroll{flex:1;min-height:0;overflow:auto;scroll-padding:8px;overscroll-behavior:contain}
+.board{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(184px,100%),1fr));align-content:start;gap:10px;padding:14px}
+.lane{background:var(--lane);border-radius:12px;padding:0 8px 8px;display:flex;flex-direction:column;gap:8px}
+.lane h3{gap:6px;padding:12px 3px 1px;font-size:13px}
+.lane h3 small{font-size:12px;font-weight:500;margin-left:auto;padding:0 5px;border-radius:6px;background:var(--fill)}
+.ask,.ask+span{color:var(--accent)}
+.run{color:var(--blue)}
+.done{color:var(--green)}
+.fail{color:var(--red)}
+.wait,.idle,.other{color:var(--muted)}
+.entry{width:100%;font-size:13px;overflow-wrap:anywhere;position:relative}
+.entry strong{font-size:14px;line-height:19px}
+.card{display:flex;flex-direction:column;align-items:stretch;justify-content:start;gap:7px;padding:12px;background:var(--base);border:1px solid var(--line);box-shadow:0 1px 2px #00000008}
+.card:hover{background:color-mix(in srgb,var(--weak) 32%,var(--base));border-color:var(--muted)}
+.card .meta{gap:5px;font-weight:500}
+.meta svg{width:14px;height:14px}
+.meta time{margin-left:auto;font-variant-numeric:tabular-nums}
+.meta .out{margin-left:auto;color:var(--muted)}
+.entry:hover .out,.entry:focus-visible .out{color:var(--accent)}
+.meta .project{color:var(--muted);font-size:12px}
+.card.stale{border-style:dashed;box-shadow:none;background:transparent}
+.entry.stale:hover{background:var(--hover)}
+.entry.remembered{background:var(--weak)}
+.card.stale strong{font-weight:500}
+.last{display:flex;align-items:center;gap:5px;color:var(--muted);font-weight:500;font-size:12px;margin:6px 3px 0}
+.last svg{width:14px;height:14px}
+.list{padding:6px 14px 14px}
+.list .last{margin:12px 6px 4px}
+.line{display:grid;grid-template-columns:minmax(0,1fr) 156px 88px 16px;gap:12px;padding:8px;border-radius:8px}
+.line+.line:before{content:"";position:absolute;inset:0 8px auto;border-top:1px solid var(--line)}
+.line.stale .meta:after{content:"· Last known"}
+.line span{display:block}
+.line .status{font-weight:500;display:flex;align-items:center;gap:6px}
+.line .meta{display:flex;flex-wrap:wrap;gap:0 6px}
+.line .out,.line time{color:var(--muted);text-align:right;font-size:12px}
+.group{margin:12px 16px 0;justify-content:space-between}
+.group h2{font-size:15px}
+.group .machine{flex-wrap:wrap;gap:2px 7px}
+.group .machine b{font-size:14px;font-weight:600}
+.variant-B .line{padding-block:7px}
+.variant-B .line strong{font-weight:500}
+.variant-B .board{display:flex;overflow-x:auto;scroll-snap-type:x proximity;align-items:flex-start}
+.variant-B .lane{flex:1 0 min(206px,94%);scroll-snap-align:start;scroll-margin-left:14px;background:none;padding:0 4px}
+.variant-B .lane h3{padding:0 0 8px;border-bottom:1px solid var(--line)}
+.variant-B .card{padding:9px;gap:4px}
+.variant-C .board{padding-block:10px}
+.variant-C .lane{background:none;padding:0;gap:4px}
+.variant-C .lane h3{padding:4px 2px}
+.variant-C .card{padding:10px;gap:4px;box-shadow:none}
+.variant-C .card.stale{background:var(--lane)}
+.variant-C .line{padding-block:7px}
+.shortcut{background:var(--fill);font-size:13px;font-weight:500}
+.empty{padding:32px 16px;text-align:center;color:var(--muted)}
+.home{margin:auto;max-width:520px;width:100%;padding:24px;display:flex;flex-direction:column;gap:8px}
+.home h2{margin-top:12px;font-size:12px;color:var(--muted)}
+.launch{gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;justify-content:start}
+.launch svg:first-child{box-sizing:content-box;padding:8px;border-radius:10px;background:var(--weak);color:var(--accent)}
+.launch small{display:block}
+.notice,.shortcuts{flex:none;padding:9px 16px;border-top:1px solid var(--line);font-size:12px;line-height:18px}
+.notice{background:var(--weak);font-size:13px}
+.notice:empty{display:none}
+.notice:not(:empty)+.shortcuts{display:none}
+.notice button{margin-left:auto}
+.shortcuts{color:var(--muted);gap:18px;flex-wrap:wrap}
+.shortcuts svg{width:13px;height:13px}
+.shortcuts span:last-child{margin-left:auto}
+.settings{position:absolute;top:48px;right:10px;padding:16px;border-radius:12px;background:var(--base);box-shadow:0 0 0 1px var(--line),0 4px 22px #0002;z-index:2;max-width:calc(100% - 20px)}
+.settings .group{margin:8px 0}
+.settings select,.settings input{display:block;border:1px solid var(--muted);border-radius:6px;background:var(--base);padding:4px}
+.settings input{width:65px}
+.settings button{background:var(--fill)}
+@container window (width < 640px){
+  .drawer{position:absolute;left:76px;inset-block:0;z-index:4;box-shadow:0 8px 24px #0002}
+}
+@container page (width < 590px){
+  .sources{gap:5px 16px;padding:9px 12px}
+  .machine{align-items:flex-start;gap:5px}
+  .machine small{display:block}
+  .machine svg{margin-top:2px}
+  .line{grid-template-columns:minmax(0,1fr) auto 15px;gap:3px 6px}
+  .line .status{grid-row:2;grid-column:1/3;font-size:12px}
+  .line .out{grid-column:3;grid-row:1}
+  .line time{align-self:start;grid-row:1;grid-column:2}
+  .shortcuts span:nth-child(2){display:none}
+  .segment svg{display:none}
+}
+@container page (width < 440px){
+  header{gap:4px;padding-inline:8px}
+  .segment{margin:0}
+  .segment button{padding-inline:7px;font-size:13px}
+  .toolbar{gap:2px}
+  .sources{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .machine{font-size:12px}
+  .sources .machine svg{display:none}
+  .board{padding:10px;grid-template-columns:1fr}
+  .card{gap:4px;padding:9px}
+  .shortcuts{padding-inline:10px;gap:6px}
+  .variant-C .shortcut{padding-inline:6px}
+  .group{flex-wrap:wrap;gap:6px}
+}
+@container page (width < 350px){
+  .segment svg{display:block}
+  .segment span,.shortcuts span:first-child,.shortcut svg{display:none}
+  .sources{padding:6px 9px}
+  .list{padding:4px}
+  .shortcuts span:last-child{margin:auto}
+}
+@container page (width < 298px){
+  header{height:auto;min-height:52px;flex-wrap:wrap;padding-block:6px}
+  header h1{max-width:100%;white-space:normal}
+}
+/* Outside Box. This file is only served as a standalone prototype. */
+#controls{--hover:#ffffff18;--fill:#ffffff29;--ring:#ffc7a6;position:sticky;bottom:8px;width:fit-content;max-width:100%;margin:16px auto 8px;z-index:6;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px;padding:5px;border:1px solid #ffffff24;background:#202021;color:#fff;color-scheme:dark;box-shadow:0 3px 12px #0002;border-radius:15px;font:13px/18px -apple-system,system-ui,sans-serif}
+#controls button{padding:0 8px;font-size:13px}
+#controls button[aria-pressed=true]{background:#faf9f5;color:#202021}
+#controls select{height:32px;max-width:176px;padding:0 5px;border-radius:9px;background:#353537;border:0}
+#controls .choices{display:flex;align-items:center;gap:2px}
+#variant{display:inline-block;text-align:center;width:92px;font-weight:600}
+#outcome{margin:8px auto;text-align:center;max-width:640px;font:13px/19px -apple-system,system-ui,sans-serif;color:var(--foreground,CanvasText);overflow-wrap:anywhere}
+#outcome:empty{display:none}
+@media(max-width:500px){#controls{max-width:330px;bottom:2px;margin:10px auto 3px}#controls button{padding-inline:6px}#controls select{max-width:138px}}
+</style>
+</head>
+<body>
+<main id="demo" aria-label="Box prototype">
+  <div id="window"></div>
+  <div id="outcome" role="status"></div>
+</main>
+<nav id="controls" aria-label="Prototype controls">
+  <div class="choices">
+    <button id="prev" title="Previous variant (←)" aria-label="Previous variant">←</button>
+    <output id="variant" aria-live="polite"></output>
+    <button id="next" title="Next variant (→)" aria-label="Next variant">→</button>
+  </div>
+  <select id="sample" aria-label="Fictional scenario">
+    <option value="offline">Cedar offline</option>
+    <option value="online">Both online</option>
+    <option value="statuses">All statuses</option>
+    <option value="missing">Missing MCP link</option>
+    <option value="unavailable">No T3 Code handler</option>
+    <option value="refused">Launch fails</option>
+    <option value="remote">Linked only</option>
+    <option value="empty">No activity</option>
+    <option value="incomplete">Incomplete check</option>
+  </select>
+  <button id="theme" aria-pressed="false">Dark</button>
+  <button id="narrow" aria-pressed="false">Narrow</button>
+  <button id="help" aria-pressed="false">Guide</button>
+</nav>
+<script>
+const $ = selector => document.querySelector(selector)
+const win = $('#window')
+const demo = $('#demo')
+const sample = $('#sample')
+const dark = matchMedia('(prefers-color-scheme: dark)')
+const variants = { A:'Rail', B:'Tools', C:'Home' }
+const params = new URLSearchParams(location.search || location.hash.slice(1))
+let variant = Object.hasOwn(variants, params.get('variant')) ? params.get('variant') : 'A'
+let view = variant === 'B' ? 'List' : 'Kanban'
+let page = 'activity', current, collapsed = false, overlay = false
+let inactive = 'Show for', days = 7, minutes = 0
+const icons = {
+  home:'M3 10 12 3 21 10V20H15V13H9V20H3Z',
+  tools:'M14 4A6 6 0 0 0 7 11L2.8 15.5a3 3 0 0 0 4.3 4.3L12 15A6.5 6.5 0 0 0 20 7L16 11 12 10 11 6 14 3Z',
+  pulse:'M2 12H7L10 3L14 21L17 12H22',
+  binary:'M5 4H9V10H5ZM15 4H17V10M15 10H19M15 14H19V20H15ZM5 14H7V20M5 20H9',
+  panel:'M3 4H21V20H3ZM9 4V20',
+  Kanban:'M4 4V18 M12 4V13 M20 4V20',
+  List:'M4 6H5M4 12H5M4 18H5M10 6H21M10 12H21M10 18H21',
+  refresh:'M3 11a9 9 0 0 1 15-6l3 3M21 3V8H16M21 13A9 9 0 0 1 6 19L3 16M3 21V16H8',
+  settings:'M3 7H7M12 7H21M3 17H12M17 17H21M7 7a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0M12 17a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0',
+  mac:'M4 5H20V16H4ZM2 19H22',
+  cedar:'M3 4H21V16H3ZM12 16V20M8 20H16',
+  offline:'M2 2L22 22M3 8a15 15 0 0 1 3-2M10 5a15 15 0 0 1 12 3M5 12a11 11 0 0 1 5-2M15 10a11 11 0 0 1 4 2M8 16a7 7 0 0 1 7-1M12 20v.1',
+  ask:'M6 4H18Q21 4 21 7V14Q21 17 18 17H10L4 21V17Q3 16 3 14V7Q3 4 6 4ZM12 7V10M12 13.5v.1',
+  run:'M12 3a9 9 0 1 1-9 9M3.55 9L4 8M6 5.3L7 4.6M9.3 3.4h.1',
+  wait:'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M12 7V12L16 14',
+  done:'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M8 12L11 15L16 9',
+  fail:'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M9 9L15 15M15 9L9 15',
+  idle:'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M10 8V16M14 8V16',
+  other:'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M9 12H15',
+  folder:'M3 6Q3 4 5 4H10L13 7H19Q21 7 21 9V18Q21 20 19 20H5Q3 20 3 18Z',
+  out:'M6 18L18 6M7 6H18V17',
+  next:'M9 6L15 12L9 18', close:'M6 6L18 18M6 18L18 6'
+}
+function icon(name) {
+  const tone = ['ask','run','done','wait','fail','idle','other','out'].includes(name) ? name : ''
+  return `<svg class="${tone}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icons[name]}"/></svg>`
+}
+const labels = {
+  'Awaiting response':'ask', 'In progress':'run', Waiting:'wait', Failed:'fail',
+  Interrupted:'idle', Completed:'done', Cancelled:'other', 'Rolled back':'other', Idle:'idle', Unknown:'other'
+}
+const machines = { mac:'This Mac', cedar:'Cedar' }
+const all = [
+  // The main thread is still running while its subagents ask for input and fail.
+  ['mac','index','Field Guide','Index trail maps','In progress',2],
+  ['mac','cover','Field Guide','Choose a cover photo','Awaiting response',18],
+  ['mac','audio','Pocket Radio','Fix audio previews','In progress',8],
+  ['mac','pins','Field Guide','Restore saved places','Completed',12],
+  ['mac','feed','Pocket Radio','Update the episode feed','Completed',1500],
+  ['cedar','proof','Almanac','Review the print proof','Awaiting response',36],
+  ['cedar','index','Field Guide','Index trail maps','Completed',44],
+  ['cedar','colors','Almanac','Check print colors','In progress',28],
+  ['mac','draft','Almanac','Clean up drafts','Idle',14400]
+]
+const extra = [
+  ['mac','sync','Field Guide','Sync offline maps','Waiting',null,'Waiting for another agent'],
+  ['cedar','images','Almanac','Resize illustrations','Waiting',51,'Reason unknown'],
+  ['mac','links','Field Guide','Check trail links','Failed',4],
+  ['mac','export','Almanac','Export the spring edition','Interrupted',17],
+  ['cedar','pdf','Almanac','Prepare proofs','Cancelled',80],
+  ['cedar','font','Field Guide','Replace map labels','Rolled back',60],
+  ['mac','empty','Pocket Radio','Plan transcripts','Idle',90],
+  ['mac','other','Unknown project','Check audio levels','Unknown',55]
+]
+const now = Date.UTC(2026, 5, 12, 10, 42)
+function stamp(offset, short = false) {
+  if (offset === null) return 'Unknown'
+  const d = new Date(now - offset * 60000)
+  const time = d.toISOString().slice(11,16)
+  return short && d.getUTCDate() === 12 ? time : `Jun ${d.getUTCDate()}, ${time}`
+}
+const lastCheck = stamp(25)
+const isStale = machine => machine === 'cedar' && sample.value === 'offline'
+function threads() {
+  if (sample.value === 'empty') return []
+  const data = sample.value === 'statuses' ? all.concat(extra) : all
+  return data.map(([machine,id,project,title,status,age,reason]) => ({
+    machine,id,project,title,status,age,reason,key:machine+'/'+id,stale:isStale(machine)
+  })).filter(t => {
+    if (t.machine === 'cedar' && sample.value === 'incomplete') return false
+    return ['Awaiting response','In progress','Waiting'].includes(t.status)
+      || inactive === 'Always show' || (inactive === 'Show for' && t.age + minutes < days * 1440)
+  }).sort((a,b) => a.stale - b.stale || (a.age ?? Infinity) - (b.age ?? Infinity) || a.key.localeCompare(b.key))
+}
+function machineInfo(machine) {
+  const stale = isStale(machine)
+  const partial = machine === 'cedar' && sample.value === 'incomplete'
+  const info = stale ? `Last known ${lastCheck}` : partial ? 'Incomplete' : `Checked ${stamp(-minutes)}`
+  return `<div class="machine ${stale ? 'offline' : ''}">${icon(stale ? 'offline' : machine)}
+    <div><b>${machines[machine]}${stale ? ' · Offline' : ''}</b> <small>${info}</small></div></div>`
+}
+function entry(t) {
+  const card = view === 'Kanban'
+  const { machine, title, status, project, age, reason, stale, key } = t
+  const destination = sample.value === 'unavailable' ? 'Direct link unavailable' : 'Open in T3 Code'
+  const state = stale ? `Last known ${lastCheck}. ` : ''
+  const label = `${state}${title}. ${status}. ${reason ? reason+'. ' : ''}${project}, ${machines[machine]}. Last activity ${stamp(age)}. ${destination}`
+  const time = `<time title="Last activity · ${stamp(age)}">${stamp(age,true)}</time>`
+  const detail = reason ? `<small>${reason}</small>` : ''
+  const arrow = sample.value === 'unavailable' ? icon('other') : icon('out')
+  return `<button class="entry ${card ? 'card' : 'line'} ${stale ? 'stale' : ''}" data-key="${key}" tabindex="-1"
+      aria-label="${label}" title="${destination} · ${machines[machine]} · ${project} · ${title}">
+    ${card ? `<span class="meta small">${icon('folder')}${project}<span class="spacer"></span>${arrow}</span>
+      <strong>${title}</strong>${detail}
+      <span class="meta small">${icon(machine)}${machines[machine]}${time}</span>`
+    : `<span><strong>${title}</strong><span class="meta small">${project} · ${machines[machine]}</span>${detail}</span>
+       <span class="status">${icon(labels[status])}<span>${status}</span></span>${time}${arrow}`}
+  </button>`
+}
+function entries(items) {
+  return items.map((t,i) => {
+    const separate = t.stale && !items[i-1]?.stale && variant !== 'C'
+    return (separate ? `<div class="last">${icon('offline')}Last known</div>` : '') + entry(t)
+  }).join('')
+}
+function activity(items) {
+  if (!items.length) return '<p class="empty">No matching activity</p>'
+  const groups = Object.keys(labels).map(status => items.filter(t => t.status === status)).filter(g => g.length)
+  if (view === 'List') {
+    // In the rail layout the list follows the board, keeping saved results below current ones.
+    const rows = variant === 'A' ? groups.flat().sort((a,b) => a.stale - b.stale) : items
+    return `<div class="list" role="group" aria-label="Main threads">${entries(rows)}</div>`
+  }
+  return `<div class="board">${groups.map(group => {
+    const status = group[0].status
+    const count = group.filter(t => !t.stale).length
+    return `<section class="lane" aria-label="${status}">
+      <h3>${icon(labels[status])}<span>${status}</span>${count ? `<small aria-label="${count} current">${count}</small>` : ''}</h3>
+      ${entries(group)}</section>`
+  }).join('')}</div>`
+}
+function toolbar() {
+  return `<div class="toolbar"><div class="segment" role="radiogroup" aria-label="View">
+    ${['Kanban','List'].map(v => `<button role="radio" data-view="${v}" aria-label="${v}" aria-checked="${view === v}"
+      tabindex="${view === v ? 0 : -1}" title="${v}">${icon(v)}<span>${v}</span></button>`).join('')}</div>
+    <button class="icon" id="refresh" title="Refresh" aria-label="Refresh">${icon('refresh')}</button>
+    <button class="icon" id="options" aria-expanded="false" title="Inactive main threads" aria-label="Inactive main threads">${icon('settings')}</button>
+  </div>`
+}
+function settings() {
+  return `<form hidden class="settings" id="settings">
+    <h2>Inactive main threads</h2>
+    <div class="group">
+      <select aria-label="Show inactive main threads" id="retention">
+        ${['Hide','Show for','Always show'].map(v => `<option ${inactive === v ? 'selected' : ''}>${v}</option>`).join('')}
+      </select>
+      <label class="group" id="duration" ${inactive !== 'Show for' ? 'hidden' : ''}>
+        <input aria-label="Days" required type="number" min="1" value="${days}"> days
+      </label>
+      <button>Done</button>
+    </div>
+    <p class="small">Applies to both views on all machines.</p>
+  </form>`
+}
+function rail() {
+  const links = [['home','Home','home'],['tools','Tools','tools']]
+  if (variant === 'A') links.push(['activity','Agent activity','pulse'])
+  let active = page
+  if (page === 'activity' && variant !== 'A') active = variant === 'B' ? 'tools' : 'home'
+  return `<nav class="rail" aria-label="Main">
+    <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
+    <img alt="" class="mark" src="../../resources/brand/box-mark${win.style.colorScheme === 'dark' ? '-dark' : ''}.svg">
+    ${links.map(([id,label,glyph]) => `<button data-nav="${id}" title="${label}" aria-label="${label}"
+      ${active === id ? 'aria-current="page"' : ''}>${icon(glyph)}</button>`).join('')}
+    <small>0.0.1</small>
+  </nav>`
+}
+const compact = () => win.clientWidth < 640
+const inTools = () => page === 'tools' || (page === 'activity' && variant === 'B')
+function drawer() {
+  if (!inTools() || (compact() ? !overlay : collapsed)) return ''
+  return `${overlay ? '<button class="scrim" aria-label="Close Tools" tabindex="-1"></button>' : ''}
+    <nav class="drawer" aria-label="Tools"><h2>Tools</h2>
+      <button data-nav="tools" ${page === 'tools' ? 'aria-current="page"' : ''}>${icon('binary')}Base64</button>
+      ${variant === 'B' ? `<button data-nav="activity" ${page === 'activity' ? 'aria-current="page"' : ''}>${icon('pulse')}Agent activity</button>` : ''}
+    </nav>`
+}
+function home() {
+  return `<div class="home">
+    <img alt="Box" width="128" src="../../resources/brand/box${win.style.colorScheme === 'dark' ? '-dark' : ''}.svg">
+    <p class="small">Everyday tools, one click away.</p>
+    ${variant === 'A' ? '<h2>Overview</h2>' : '<h2>Tools</h2>'}
+    <button class="launch" data-nav="activity">${icon('pulse')}<span><b>Agent activity</b><small>See your main threads in T3 Code</small></span><i class="spacer"></i>${icon('next')}</button>
+    ${variant === 'A' ? '<h2>Tools</h2>' : ''}
+    <button class="launch" data-nav="tools">${icon('binary')}<span><b>Base64</b><small>Convert text to Base64 and back</small></span><i class="spacer"></i>${icon('next')}</button>
+  </div>`
+}
+function overview() {
+  const rows = threads()
+  const names = Object.keys(machines)
+  if (variant === 'C') {
+    return `<div id="scroll"><div class="group"><h2>Agent activity</h2>${toolbar()}</div>
+      ${names.map(m => `<section aria-label="${machines[m]}"><div class="group">${machineInfo(m)}</div>
+        ${m === 'cedar' && sample.value === 'incomplete' ? '' : activity(rows.filter(t => t.machine === m))}</section>`).join('')}</div>`
+  }
+  return `<div class="sources">${names.map(machineInfo).join('')}</div><div id="scroll">${activity(rows)}</div>`
+}
+function render(focus) {
+  $('#variant').textContent = variant + ' · ' + variants[variant]
+  $('#outcome').textContent = ''
+  $('#help').setAttribute('aria-pressed','false')
+  win.className = 'variant-' + variant
+  const showing = page === 'activity'
+  const title = page === 'tools' ? 'Base64' : page === 'home' || variant === 'C' ? 'Home' : 'Agent activity'
+  win.innerHTML = `${rail()}${drawer()}
+    <section id="page" ${overlay ? 'inert' : ''}>
+      <header>
+        ${inTools() ? `<button id="drawer" class="icon" title="Toggle Tools drawer (⌘B)" aria-label="Toggle Tools drawer" aria-expanded="${compact() ? overlay : !collapsed}">${icon('panel')}</button>` : ''}
+        <h1>${title}</h1><div class="spacer"></div>
+        ${!showing ? '' : variant === 'C' ? `<button class="shortcut" data-nav="tools">${icon('binary')}Base64</button>` : toolbar()}
+      </header>
+      ${showing ? `${overview()}${settings()}<div role="status" class="notice"></div>
+        <div class="shortcuts"><span>↑ ↓ &nbsp;Move</span><span>⇥ &nbsp;Switch controls</span>
+        <span>${sample.value === 'unavailable' ? 'Direct link unavailable' : '↵ &nbsp;Open in T3 Code'}</span></div>`
+        : `<div id="scroll">${page === 'home' ? home() : '<p class="empty">The Base64 editor is outside this prototype.</p>'}</div>`}
+    </section>`
+  const remembered = $('button[data-key="'+current+'"]')
+  remembered?.classList.add('remembered')
+  const item = remembered || $('.entry')
+  if (item) item.tabIndex = 0
+  if (focus === 'entry') (item || $('[aria-checked=true]')).focus()
+  else if (focus) $(focus)?.focus({preventScroll:true})
+  remembered?.scrollIntoView({block:'nearest',inline:'nearest'})
+}
+function setView(next) {
+  view = next
+  render('[aria-checked=true]')
+}
+function showResult(message) {
+  $('#outcome').textContent = message
+  $('#help').setAttribute('aria-pressed','false')
+}
+function notice(message) {
+  $('.notice').innerHTML = `${message}<button class="icon" aria-label="Dismiss" id="dismiss">${icon('close')}</button>`
+}
+function activate(item) {
+  item.focus()
+  const t = threads().find(row => row.key === item.dataset.key)
+  const target = `${machines[t.machine]} → ${t.project} → ${t.title}`
+  const scenario = sample.value
+  $('.notice').replaceChildren()
+  showResult('')
+  if (scenario === 'unavailable' || scenario === 'refused') {
+    const why = scenario === 'unavailable' ? 'No app can open this link.' : 'macOS could not open the link. Select the thread to retry.'
+    notice(`${why} Find it in T3 Code under ${target}.`)
+    item.scrollIntoView({block:'nearest',inline:'nearest'})
+    return
+  }
+  // With both IDs and a trusted handler the optional MCP link is unnecessary. Never launch anything here.
+  const route = `t3code://threads/${encodeURIComponent(t.machine)}/${encodeURIComponent(t.id)}`
+  const linkedOnly = scenario === 'remote' && t.machine === 'cedar'
+  const result = linkedOnly ? 'T3 Code shows “Thread unavailable”. This Mac has no direct connection to Cedar.' :
+    'T3 Code opens ' + target + '.'
+  showResult(`Simulation · ${result} ${scenario === 'missing' ? 'No MCP link. ' : ''}${route}`)
+}
+function navigate(destination) {
+  page = destination === 'home' && variant === 'C' ? 'activity' : destination
+  overlay = false
+  if (page === 'tools') collapsed = false
+  render(page === 'activity' ? '[aria-checked=true]' : '.rail [aria-current]')
+}
+function toggleDrawer() {
+  if (compact()) overlay = !overlay
+  else collapsed = !collapsed
+  render(overlay ? '.drawer [aria-current]' : '#drawer')
+}
+function toggleSettings() {
+  const form = $('#settings')
+  form.hidden = !form.hidden
+  $('#options').setAttribute('aria-expanded',!form.hidden)
+  $(form.hidden ? '#options' : '#retention').focus()
+}
+win.addEventListener('focusin', e => {
+  if (!e.target.dataset.key) return
+  current = e.target.dataset.key
+  for (const item of win.querySelectorAll('.entry')) {
+    item.tabIndex = item === e.target ? 0 : -1
+    item.classList.toggle('remembered',item === e.target)
+  }
+})
+win.addEventListener('click', e => {
+  if ($('#settings') && !e.target.closest('#settings,#options')) {
+    $('#settings').hidden = true
+    $('#options').setAttribute('aria-expanded',false)
+  }
+  const b = e.target.closest('button')
+  if (!b) return
+  if (b.dataset.nav) navigate(b.dataset.nav)
+  else if (b.dataset.view) setView(b.dataset.view)
+  else if (b.dataset.key) activate(b)
+  else if (b.id === 'drawer' || b.classList.contains('scrim')) toggleDrawer()
+  else if (b.id === 'options') toggleSettings()
+  else if (b.id === 'dismiss') {
+    $('.notice').replaceChildren()
+    $('.entry[tabindex="0"]')?.focus()
+  } else if (b.id === 'refresh') {
+    minutes++
+    render('#refresh')
+    showResult('Simulated check · ' + stamp(-minutes) + '. ' + (isStale('cedar') ? 'Cedar is still offline.' : ''))
+  }
+})
+win.addEventListener('change', e => {
+  if (e.target.id === 'retention') {
+    $('#duration').hidden = e.target.value !== 'Show for'
+    $('#duration input').disabled = $('#duration').hidden
+  }
+})
+win.addEventListener('submit', e => {
+  e.preventDefault()
+  inactive = $('#retention').value
+  if (inactive === 'Show for') days = Number($('#duration input').value)
+  render('#options')
+})
+function cycle(step) {
+  const keys = Object.keys(variants)
+  variant = keys[(keys.indexOf(variant) + step + keys.length) % keys.length]
+  try {
+    const url = new URL(location.href)
+    url.searchParams.set('variant',variant)
+    history.replaceState(null,'',url)
+  } catch {
+    // Some file viewers and embedded previews do not allow edits to the query string.
+    try { history.replaceState(null,'','#variant='+variant) } catch {}
+  }
+  page = 'activity'
+  view = variant === 'B' ? 'List' : 'Kanban'
+  collapsed = overlay = false
+  current = undefined
+  render()
+}
+document.addEventListener('keydown', e => {
+  const b = e.target, key = e.key
+  if (key === 'Escape') {
+    if (overlay) toggleDrawer()
+    else if ($('#settings') && !$('#settings').hidden) toggleSettings()
+    else if ($('#dismiss')) $('#dismiss').click()
+    else if (b.dataset.key) $('[aria-checked=true]').focus()
+    return
+  }
+  if (b.matches('input,textarea,select') || b.isContentEditable) return
+  if (e.metaKey && key === 'b' && inTools()) {
+    e.preventDefault()
+    return toggleDrawer()
+  }
+  if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+  const side = key === 'ArrowLeft' ? -1 : key === 'ArrowRight' ? 1 : 0
+  const step = key === 'ArrowUp' ? -1 : key === 'ArrowDown' ? 1 : 0
+  if (b.dataset.view && (key === 'Enter' || step === 1)) {
+    e.preventDefault()
+    $('.entry[tabindex="0"]')?.focus()
+  } else if (b.dataset.view && side) {
+    e.preventDefault()
+    setView(view === 'List' ? 'Kanban' : 'List')
+  } else if (b.dataset.key && (side || step || ['Home','End'].includes(key))) {
+    e.preventDefault()
+    const items = [...win.querySelectorAll('.entry')]
+    if (side && view === 'Kanban') {
+      const lanes = [...win.querySelectorAll('.lane')]
+      const lane = b.closest('.lane')
+      const next = lanes[lanes.indexOf(lane)+side]
+      if (!next) return
+      const row = [...lane.querySelectorAll('.entry')].indexOf(b)
+      const cards = next.querySelectorAll('.entry')
+      cards[Math.min(row,cards.length-1)].focus()
+    } else if (key === 'Home') items[0].focus()
+    else if (key === 'End') items.at(-1).focus()
+    else items[items.indexOf(b)+step]?.focus()
+  } else if (step && b.closest('.rail,.drawer')) {
+    e.preventDefault()
+    const buttons = [...b.parentElement.querySelectorAll('button')]
+    buttons[buttons.indexOf(b)+step]?.focus()
+  } else if (side && !overlay) {
+    e.preventDefault()
+    cycle(side)
+  }
+})
+$('#prev').onclick = () => cycle(-1)
+$('#next').onclick = () => cycle(1)
+sample.onchange = () => {
+  page = 'activity'
+  overlay = false
+  current = undefined
+  minutes = 0
+  render()
+  if (sample.value === 'missing') showResult('Every MCP link is missing. Both IDs are available. Try opening a thread.')
+  if (sample.value === 'remote') showResult('Choose a Cedar thread. Only the two servers are linked.')
+}
+function setDark(enabled) {
+  win.style.colorScheme = enabled ? 'dark' : 'light'
+  $('#theme').setAttribute('aria-pressed',enabled)
+  render()
+}
+$('#theme').onclick = () => setDark(win.style.colorScheme !== 'dark')
+$('#narrow').onclick = () => {
+  $('#narrow').setAttribute('aria-pressed',demo.classList.toggle('narrow'))
+  overlay = false
+  render()
+}
+$('#help').onclick = () => {
+  const open = $('#help').getAttribute('aria-pressed') !== 'true'
+  $('#help').setAttribute('aria-pressed',open)
+  $('#outcome').textContent = open ? 'Prototype · A groups by status, B lists newest first, C separates machines. Choose Home to compare entry points. Tab to a view, then ↓ to its threads. Use ↑ ↓ to move, ← → for lanes, Return to simulate opening, Esc to return to the view switch. Index trail maps has busy subagents. Only its main thread appears.' : ''
+}
+let wasCompact = compact()
+new ResizeObserver(() => {
+  if (compact() === wasCompact) return
+  wasCompact = compact()
+  overlay = false
+  render()
+}).observe(win)
+setDark(dark.matches)
+</script>
+</body>
+</html>
