@@ -130,6 +130,7 @@ impl Source {
 struct Entry {
     key: String,
     lane: Lane,
+    grouped: bool,
     last_known: bool,
 }
 
@@ -291,6 +292,7 @@ impl Connection {
         let entry = |card: &Card| Entry {
             key: entry_key(card.thread),
             lane: card.lane,
+            grouped: card.thread.group.is_some(),
             last_known: card.last_known.is_some(),
         };
         match view {

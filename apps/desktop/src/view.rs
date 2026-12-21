@@ -120,7 +120,7 @@ pub fn window(app: &BoxApp, cx: &mut Cx<BoxApp>) -> El {
         .on_key_preview(BoxApp::shortcut)
         .child(rail(app, k, expanded, docked).modal_exempt(true));
     if separate {
-        window = window.child(drawer(app, k, inset));
+        window = window.child(drawer(app, k, inset).focus_return("drawer-base64"));
     }
     window = window.child(el().w(1.).h_full().fill(c.border_muted));
     let (title, content) = match app.page {
@@ -246,6 +246,7 @@ fn rail(app: &BoxApp, k: &Kit, expanded: bool, docked: bool) -> El {
         .children((expanded && docked).then(|| {
             col()
                 .key("drawer")
+                .focus_return("drawer-base64")
                 .w_full()
                 .pt(16.)
                 .gap(16.)

@@ -278,8 +278,10 @@ impl BoxApp {
         } else if COPY_RESULT.matches(event) {
             self.copy(tx);
         } else if ENCODE.matches_tx(event, tx) {
+            tx.instant();
             self.set_direction(Direction::Encode, tx);
         } else if DECODE.matches_tx(event, tx) {
+            tx.instant();
             self.set_direction(Direction::Decode, tx);
         } else {
             return false;

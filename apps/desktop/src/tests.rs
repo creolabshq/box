@@ -119,6 +119,12 @@ fn navigation_keeps_its_names_selection_and_focus_when_the_sidebar_collapses() {
         let [x, _, w, _] = app.presented("copy").unwrap().0;
         assert!(x + w <= width);
     }
+    app.focus_by_role("option", "Base64");
+    for width in [960., 1160.] {
+        app.set_viewport((width, 500.), 1.);
+        app.frame(0.);
+        assert!(app.find_by_role("option", "Base64").unwrap().focused);
+    }
 }
 
 #[test]
@@ -429,6 +435,10 @@ fn segment_selection_glides_on_click_and_lands_at_once_with_keys_or_reduced_moti
     let selection = |app: &Runtime<BoxApp>| rect(app, "Direction-pill");
     let start = rect(&app, "encode");
     let end = rect(&app, "decode");
+    assert_eq!(selection(&app), start);
+    command(&mut app, Key::Command('d'));
+    assert_eq!(selection(&app), end);
+    command(&mut app, Key::Command('e'));
     assert_eq!(selection(&app), start);
     click(&mut app, "decode");
     app.frame(0.06);

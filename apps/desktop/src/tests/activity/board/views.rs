@@ -302,6 +302,47 @@ fn an_unchanged_check_leaves_the_scroll_position_alone() {
 }
 
 #[test]
+fn regrouping_a_thread_keeps_its_keyboard_focus() {
+    let t3 = T3::new();
+    let mut app = connect(&t3, Prefs::memory());
+    let trail = thread("trail", "field-guide", "Index trail maps", "running", NOW);
+    let dial = thread(
+        "dial",
+        "pocket-radio",
+        "Tune the dial",
+        "running",
+        NOW - MINUTE,
+    );
+    let grouped = with(
+        trail.clone(),
+        json!({"group":{"id":"review", "name":"Map review"}}),
+    );
+    t3.check(
+        &mut app,
+        "dev-grant",
+        projects(),
+        json!([trail.clone(), dial.clone()]),
+    );
+    wait(&mut app, |app| (cards(app).len() == 2).then_some(()));
+    app.focus_by_role("button", &cards(&app)[0]);
+    app.frame(0.);
+    assert!(focused(&app).starts_with("Index trail maps"));
+    for (thread, in_group) in [(grouped, true), (trail, false)] {
+        app.frame(30.);
+        t3.check(
+            &mut app,
+            "dev-grant",
+            projects(),
+            json!([thread, dial.clone()]),
+        );
+        wait(&mut app, |app| {
+            (cards(app)[0].contains("Map review") == in_group).then_some(())
+        });
+        assert_eq!(focused(&app), cards(&app)[0]);
+    }
+}
+
+#[test]
 fn checks_keep_focus_on_the_thread_then_its_neighbors_then_the_switch() {
     for view in ["kanban", "list"] {
         let t3 = T3::new();
