@@ -247,7 +247,7 @@ pub fn now() -> u64 {
 }
 
 pub fn expiry_ms(expires: u64) -> i64 {
-    i64::try_from(expires.saturating_mul(1000)).unwrap_or(i64::MAX)
+    i64::try_from(expires.saturating_mul(1000)).unwrap_or(0)
 }
 
 pub fn bearer(token: &str) -> bool {

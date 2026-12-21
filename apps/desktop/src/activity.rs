@@ -296,22 +296,20 @@ impl BoxApp {
         if !self.activity_task(
             move |_| {
                 let result = store.load(pending, now);
-                let saved = match &result {
-                    Ok(Access::Active(grant)) => results.load(grant, now),
-                    Ok(_) if pending.is_none() => results.clear().map(|_| Saved::default()),
-                    _ => Ok(Saved::default()),
+                let (erased, saved) = match &result {
+                    Ok(Access::Active(grant)) => (erased, results.load(grant, now).ok()),
+                    Ok(Access::None | Access::Reconnect(_)) if pending.is_none() => {
+                        (results.clear().is_ok(), None)
+                    }
+                    _ => (erased, None),
                 };
                 let handler = saved
                     .as_ref()
-                    .ok()
                     .filter(|s| !s.machines.is_empty())
                     .and_then(|_| launcher.handler());
-                (result, saved, handler)
+                (result, erased, saved, handler)
             },
-            move |app, (result, saved, handler), tx| {
-                let Ok(saved) = saved else {
-                    return app.show_activity(Screen::CleanupFailed, tx);
-                };
+            move |app, (result, erased, saved, handler), tx| {
                 if !erased || result.is_err() && !recorded {
                     return app.show_activity(Screen::CleanupFailed, tx);
                 }
@@ -336,18 +334,23 @@ impl BoxApp {
         }
     }
 
-    fn restored(&mut self, result: Result<Access, ()>, saved: Saved, tx: &mut Tx) {
+    fn restored(&mut self, result: Result<Access, ()>, saved: Option<Saved>, tx: &mut Tx) {
         self.activity.error = None;
         self.activity.reconnect = matches!(result, Ok(Access::Reconnect(_)));
         match result {
             Err(()) => self.show_activity(Screen::Locked, tx),
             Ok(Access::None) => self.show_activity(Screen::Picker, tx),
+            Ok(Access::Expired) => {
+                self.activity.pending_removal = Some(Removal::Reconnect);
+                self.restore_connection(tx);
+            }
             Ok(Access::Reconnect(server)) => {
                 self.activity.server = Some(server);
                 self.show_activity(Screen::Form, tx);
             }
             Ok(Access::Active(grant)) => {
                 self.activity.server = None;
+                let read_failed = saved.as_ref().is_some_and(|s| s.read_failed);
                 let mut connection =
                     Connection::new(grant, self.activity.results.clone(), saved, tx.clock());
                 connection.publish(
@@ -356,6 +359,9 @@ impl BoxApp {
                     tx,
                     |_| {},
                 );
+                if read_failed {
+                    connection.storage_warning.get_or_insert("Box couldn’t read some saved activity. Check that Box can access Application Support.");
+                }
                 self.show_activity(Screen::Connected(Box::new(connection)), tx);
                 self.poll_activity(tx.clock(), tx);
             }
@@ -586,7 +592,7 @@ impl BoxApp {
         self.activity.finish_grant_request(confirmed);
         match result {
             Redemption::Saved(grant) => {
-                self.restored(Ok(Access::Active(grant)), Saved::default(), tx)
+                self.restored(Ok(Access::Active(grant)), Some(Saved::default()), tx)
             }
             Redemption::Unsaved { .. } => self.show_activity(Screen::Locked, tx),
             Redemption::Unconfirmed | Redemption::Rejected => {

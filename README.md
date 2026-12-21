@@ -78,6 +78,10 @@ and token. Choose **Reconnect** to approve access again. You can paste a
 different address first. **Disconnect** also removes the address, even
 offline. Box can detect a revocation only when it reaches T3 Code.
 
+If Box warns that cleanup failed, removed activity may return after you
+quit. Unlock Keychain or restore write access to Application Support as
+the warning directs. Choose **Retry** or **Refresh** before quitting.
+
 Click a card or row, press Return or use VoiceOver to open that main
 thread in T3 Code. Last known entries open the same way. Box builds the
 link only from the machine and thread IDs. If T3 Code is not the app that
@@ -110,6 +114,10 @@ to download the installer in your browser.
 You can keep working offline.
 
 ### Reinstall an earlier version
+
+If Box still opens, disconnect T3 Code and finish any cleanup before
+installing a version that predates offline activity. Older versions
+cannot erase the results saved by newer ones.
 
 Box does not check that an update installed on quit opens, and it cannot undo
 that update. Reinstall Box from a disk image if

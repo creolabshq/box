@@ -5,7 +5,7 @@ use super::{
     oauth::{self, Grant},
 };
 use box_core::activity::{
-    Card, Failure, Inactive, Link, Machine, MainThread, Status, board, list, next_change,
+    Card, Failure, Inactive, Link, Machine, MainThread, State, Status, board, list, next_change,
 };
 use rune::{AppHandle, Tx, WakeKey};
 use std::{
@@ -121,6 +121,7 @@ pub struct Connection {
     pub links_unavailable: bool,
     unsaved: HashSet<String>,
     discard: HashSet<String>,
+    retry_load: bool,
     pub storage_warning: Option<&'static str>,
     results: Results,
     expires: f64,
@@ -131,7 +132,9 @@ pub struct Connection {
 }
 
 impl Connection {
-    pub(super) fn new(grant: Grant, results: Results, saved: Saved, now: f64) -> Self {
+    pub(super) fn new(grant: Grant, results: Results, saved: Option<Saved>, now: f64) -> Self {
+        let retry_load = saved.is_none();
+        let saved = saved.unwrap_or_default();
         let mut sources = vec![Source::new(Target::local(""))];
         for (id, machine) in saved.machines {
             let source = Source {
@@ -160,6 +163,7 @@ impl Connection {
             results,
             unsaved: HashSet::new(),
             discard: saved.discard,
+            retry_load,
             storage_warning: None,
         }
     }
@@ -264,40 +268,49 @@ impl Connection {
     }
 
     fn save_changes(&mut self, now: i64) {
-        let retrying = !self.discard.is_empty() || self.storage_warning.is_some();
-        if !self.discard.is_empty() {
-            self.results.cleanup(&mut self.discard);
+        if self.retry_load {
+            self.storage_warning = Some(
+                "Box couldn’t verify saved activity. Removed activity may return if you quit. Allow access to Application Support and refresh before quitting.",
+            );
+            return;
         }
+        if self.unsaved.is_empty() && self.discard.is_empty() {
+            return;
+        }
+        let retrying = !self.discard.is_empty();
         self.unsaved.retain(|id| {
-            let source = self
-                .sources
-                .iter()
-                .find(|s| s.id == *id && s.machine.link() != Link::Expired);
-            match source {
-                Some(s) => self.results.save(&self.grant, id, &s.machine, now),
-                None => {
-                    self.remembered
-                        .take_if(|key| key.starts_with(&machine_prefix(id)));
-                    self.results.remove(&self.grant, id)
+            let name = self.results.filename(&self.grant, id);
+            if let Some(source) = self.sources.iter().find(|s| s.id == *id)
+                && let State::Checked(at) | State::LastKnown(at) = source.machine.state(now)
+            {
+                if self
+                    .results
+                    .save(&self.grant, id, &source.machine, at)
+                    .is_err()
+                {
+                    return true;
                 }
+                self.discard.remove(&name);
+            } else {
+                self.remembered
+                    .take_if(|key| key.starts_with(&machine_prefix(id)));
+                self.discard.insert(name);
             }
-            .is_err()
+            false
         });
-        if retrying || !self.unsaved.is_empty() {
-            self.storage_warning = match self.results.record_failures(
-                &self.grant,
-                &self.unsaved,
-                &self.discard,
-            ) {
-                Err(_) => Some(
-                    "Box couldn’t update saved activity or record the cleanup. Removed activity may return if you quit. Allow writes to Application Support and refresh before quitting.",
-                ),
-                Ok(()) if !self.unsaved.is_empty() || !self.discard.is_empty() => Some(
-                    "Box couldn’t update saved activity on this Mac. Check that Box can write to Application Support.",
-                ),
-                Ok(()) => None,
-            };
-        }
+        self.storage_warning = if (retrying || !self.discard.is_empty())
+            && self.results.cleanup(&mut self.discard).is_err()
+        {
+            Some(
+                "Box couldn’t record the cleanup. Removed activity may return if you quit. Allow writes to Application Support and refresh before quitting.",
+            )
+        } else if !self.unsaved.is_empty() || !self.discard.is_empty() {
+            Some(
+                "Box couldn’t update saved activity on this Mac. Check that Box can write to Application Support.",
+            )
+        } else {
+            None
+        };
     }
 
     fn advance(&mut self, now: f64, view: View, inactive: Inactive, tx: &mut Tx) -> bool {
@@ -323,11 +336,12 @@ impl Connection {
 
     fn replace_sources(&mut self, discovery: Discovery, now: i64) {
         if self.sources[0].id != discovery.local.id {
-            self.sources.retain(|s| s.id != discovery.local.id);
+            if let Some(i) = self.sources.iter().position(|s| s.id == discovery.local.id) {
+                self.unsaved.insert(self.sources.remove(i).id);
+            }
             if !self.sources[0].id.is_empty() {
                 self.unsaved.insert(self.sources[0].id.clone());
             }
-            self.unsaved.insert(discovery.local.id.clone());
             self.sources[0] = Source::new(discovery.local);
         }
         self.sources[0].machine.set_link(Link::Local, now);
@@ -352,6 +366,10 @@ impl Connection {
             let link = target.link;
             let mut source = match previous.remove(&target.id) {
                 Some(mut source) => {
+                    if link.expires() < source.machine.link().expires() {
+                        self.discard
+                            .insert(self.results.filename(&self.grant, &source.id));
+                    }
                     if source.machine.name != target.label {
                         self.unsaved.insert(source.id.clone());
                     }
@@ -364,6 +382,29 @@ impl Connection {
             self.sources.push(source);
         }
         self.unsaved.extend(previous.into_keys());
+        if self.retry_load
+            && let Ok(saved) = self.results.load(&self.grant, now)
+        {
+            self.retry_load = false;
+            self.storage_warning = None;
+            self.discard.extend(saved.discard);
+            for (id, machine) in saved.machines {
+                let permitted = self.sources.iter().any(|source| {
+                    let link = source.machine.link();
+                    source.id == id
+                        && match (link, machine.link()) {
+                            (Link::Local, Link::Local) => true,
+                            (a, b) => a
+                                .expires()
+                                .zip(b.expires())
+                                .is_some_and(|(new, old)| new >= old),
+                        }
+                });
+                if !permitted {
+                    self.discard.insert(self.results.filename(&self.grant, &id));
+                }
+            }
+        }
     }
 }
 

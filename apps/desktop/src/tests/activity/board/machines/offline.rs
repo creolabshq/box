@@ -1,5 +1,9 @@
 use super::*;
-use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+};
 
 pub(super) struct Installation {
     root: PathBuf,
@@ -62,9 +66,21 @@ impl Installation {
             .find(|path| path.is_dir())
             .unwrap()
     }
+}
 
-    fn set_results_mode(&self, mode: u32) {
-        fs::set_permissions(self.results_directory(), fs::Permissions::from_mode(mode)).unwrap();
+struct Restricted(fs::File, fs::Permissions);
+
+fn restrict(path: impl AsRef<Path>, mode: u32) -> Restricted {
+    let file = fs::File::open(path).unwrap();
+    let original = file.metadata().unwrap().permissions();
+    file.set_permissions(fs::Permissions::from_mode(mode))
+        .unwrap();
+    Restricted(file, original)
+}
+
+impl Drop for Restricted {
+    fn drop(&mut self) {
+        let _ = self.0.set_permissions(self.1.clone());
     }
 }
 
@@ -76,7 +92,7 @@ fn assert_private(data: &str) {
 
 impl Drop for Installation {
     fn drop(&mut self) {
-        fs::remove_dir_all(&self.root).unwrap();
+        let _ = fs::remove_dir_all(&self.root);
     }
 }
 
@@ -165,7 +181,13 @@ fn expiry_while_closed_erases_only_the_results_that_lost_access() {
     assert!(app.find_by_role("text", "Link expired").is_ok());
     drop(app);
 
-    let app = install.launch(DEV, expires * 1000);
+    install.vault.read_only.store(true, Ordering::SeqCst);
+    let mut app = install.launch(DEV, expires * 1000);
+    assert!(app.find("retry").is_some());
+    assert!(!install.disk(DEV).contains("Index trail maps"));
+    install.vault.read_only.store(false, Ordering::SeqCst);
+    click(&mut app, "retry");
+    wait(&mut app, |app| app.find("paste-mcp"));
     assert!(app.find_by_role("text", "Reconnect").is_ok());
     assert!(app.find_by_role("text", &t3.address()).is_ok());
     assert!(cards(&app).is_empty());
@@ -247,14 +269,14 @@ fn saved_results_cannot_move_to_another_server_or_grant() {
 
 fn block_removal(install: &Installation, t3: &T3) -> (App, Call) {
     let mut app = checked(t3, install.connect(t3));
-    for file in fs::read_dir(install.results_directory()).unwrap() {
-        fs::set_permissions(file.unwrap().path(), fs::Permissions::from_mode(0o400)).unwrap();
-    }
-    install.set_results_mode(0o500);
+    let _files: Vec<_> = fs::read_dir(install.results_directory())
+        .unwrap()
+        .map(|entry| restrict(entry.unwrap().path(), 0o400))
+        .collect();
+    let _dir = restrict(install.results_directory(), 0o500);
     click(&mut app, "refresh");
     t3.links(&mut app, TOKEN);
     let mac = t3.call(&mut app, TOKEN, "t3_project_list");
-    install.set_results_mode(0o700);
     assert_eq!(cards(&app).len(), 1);
     assert!(app.find("storage-warning").is_some());
     assert!(install.disk(DEV).contains("Cedar"));
@@ -290,9 +312,8 @@ fn a_read_only_directory_cannot_restore_removed_titles_after_quit() {
     let install = Installation::new("erase-parent");
     let t3 = T3::new();
     let mut app = checked(&t3, install.connect(&t3));
-    let parent = install.root.join(DEV.1);
-    fs::set_permissions(&parent, fs::Permissions::from_mode(0o500)).unwrap();
-    install.set_results_mode(0o500);
+    let parent = restrict(install.root.join(DEV.1), 0o500);
+    let dir = restrict(install.results_directory(), 0o500);
     click(&mut app, "refresh");
     t3.links(&mut app, TOKEN);
     let _mac = t3.call(&mut app, TOKEN, "t3_project_list");
@@ -302,8 +323,7 @@ fn a_read_only_directory_cannot_restore_removed_titles_after_quit() {
             .is_some_and(|name| name.contains("Removed activity may return"))
     });
     drop(app);
-    install.set_results_mode(0o700);
-    fs::set_permissions(&parent, fs::Permissions::from_mode(0o700)).unwrap();
+    drop((dir, parent));
     assert!(warning);
     assert!(!install.disk(DEV).contains("Cedar"));
     let app = install.launch(DEV, NOW + MINUTE);
@@ -316,14 +336,15 @@ fn a_blocked_cleanup_on_relaunch_keeps_this_mac_and_its_connection_available() {
     let install = Installation::new("blocked-expiry");
     let t3 = T3::new();
     drop(checked(&t3, install.connect(&t3)));
-    install.set_results_mode(0o500);
+    let dir = restrict(install.results_directory(), 0o500);
     let mut app = install.launch(DEV, NOW + DAY);
-    install.set_results_mode(0o700);
+    drop(dir);
     assert_eq!(cards(&app).len(), 1);
     assert!(cards(&app)[0].contains("This Mac"));
     assert!(app.find("storage-warning").is_some());
     click(&mut app, "manage");
     assert!(app.find("disconnect").is_some());
+    assert!(app.find("storage-warning").is_some());
     click(&mut app, "done");
     t3.call(&mut app, TOKEN, "t3_environment_links")
         .request
@@ -332,4 +353,52 @@ fn a_blocked_cleanup_on_relaunch_keeps_this_mac_and_its_connection_available() {
         app.find("storage-warning").is_none().then_some(())
     });
     assert!(!install.disk(DEV).contains("Cedar"));
+}
+
+#[test]
+fn an_unreadable_result_leaves_other_machines_and_disconnect_available() {
+    let install = Installation::new("unreadable");
+    let t3 = T3::new();
+    drop(checked(&t3, install.connect(&t3)));
+    let cedar = fs::read_dir(install.results_directory())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| fs::read_to_string(p).unwrap().contains("Cedar"))
+        .unwrap();
+    let _file = restrict(&cedar, 0);
+    let mut app = install.launch(DEV, NOW + MINUTE);
+    assert_eq!(cards(&app).len(), 1);
+    assert!(cards(&app)[0].contains("This Mac"));
+    assert!(app.find("storage-warning").is_some());
+    assert!(!cedar.exists());
+    let _discovery = t3.call(&mut app, TOKEN, "t3_environment_links");
+    click(&mut app, "manage");
+    assert!(app.find("disconnect").is_some());
+}
+
+#[test]
+fn a_failed_label_update_keeps_the_last_complete_result_on_relaunch() {
+    let install = Installation::new("rename");
+    let t3 = T3::new();
+    let mut app = checked(&t3, install.connect(&t3));
+    let dir = restrict(install.results_directory(), 0o500);
+    click(&mut app, "refresh");
+    discover(
+        &t3,
+        &mut app,
+        with(
+            cedar("unreachable", NOW + DAY),
+            json!({"label":"Cedar studio"}),
+        ),
+    );
+    let _mac = t3.call(&mut app, TOKEN, "t3_project_list");
+    assert!(app.find("storage-warning").is_some());
+    drop((app, dir));
+    let app = install.launch(DEV, NOW + MINUTE);
+    assert_eq!(cards(&app).len(), 2);
+    assert!(
+        cards(&app)
+            .iter()
+            .any(|c| c.starts_with(&format!("Last known {}. Review the print proof", when(NOW))))
+    );
 }

@@ -162,6 +162,11 @@ fn action(k: &Kit, key: &'static str, label: &'static str, primary: bool) -> El 
 
 fn notices(activity: &Activity, k: &Kit) -> Vec<El> {
     let mut notices = Vec::new();
+    if let Screen::Connected(connection) = &activity.screen
+        && let Some(warning) = connection.storage_warning
+    {
+        notices.push(alert(k, warning).key("storage-warning"));
+    }
     if activity.unconfirmed {
         notices.push(alert(k, &format!(
             "An earlier approval may still be valid. On the T3 Code server you approved, revoke the matching {} entry under Settings → Sharing & access.",
@@ -282,9 +287,6 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
             .child(text(checked).font(k.ty.text_small).color(c.text_muted))
     });
     let mut notices = notices(activity, k);
-    if let Some(warning) = connection.storage_warning {
-        notices.push(alert(k, warning).key("storage-warning"));
-    }
     if activity.inactive.unsaved {
         notices.push(alert(k, "Box couldn’t save the inactive main thread setting. Your choice applies until you quit Box."));
     }

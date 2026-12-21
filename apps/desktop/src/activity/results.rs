@@ -1,5 +1,5 @@
 use super::{http, oauth::Grant};
-use box_core::activity::{Machine, MainThread, State, Status, Wait};
+use box_core::activity::{Link, Machine, MainThread, Status, Wait};
 use rune::prefs::Prefs;
 use rune_json::{Value, json, to_vec};
 use rune_sha::{hex_lower, hmac_sha256};
@@ -15,6 +15,7 @@ use std::{
 pub struct Saved {
     pub machines: Vec<(String, Machine)>,
     pub discard: HashSet<String>,
+    pub read_failed: bool,
 }
 
 #[derive(Clone)]
@@ -33,7 +34,7 @@ impl Results {
         }
     }
 
-    fn filename(&self, grant: &Grant, id: &str) -> String {
+    pub fn filename(&self, grant: &Grant, id: &str) -> String {
         let key = format!("{}\0{}\0{id}", self.edition, grant.server.0);
         hex_lower(&hmac_sha256(grant.token.as_bytes(), key.as_bytes()))
     }
@@ -54,51 +55,37 @@ impl Results {
         Ok(())
     }
 
-    pub fn cleanup(&self, discard: &mut HashSet<String>) {
-        if let Some(dir) = &self.directory
-            && check_directory(dir).is_ok()
-        {
-            discard.retain(|name| erase(&dir.join(name)).is_err());
-        }
-    }
-
-    pub fn record_failures(
-        &self,
-        grant: &Grant,
-        unsaved: &HashSet<String>,
-        discard: &HashSet<String>,
-    ) -> io::Result<()> {
+    pub fn cleanup(&self, discard: &mut HashSet<String>) -> io::Result<()> {
         let Some(dir) = &self.directory else {
+            discard.clear();
             return Ok(());
         };
         let path = dir.with_extension("pending");
-        if unsaved.is_empty() && discard.is_empty() {
+        if discard.is_empty() {
             return missing_ok(fs::remove_file(path));
         }
-        let names = unsaved
-            .iter()
-            .map(|id| self.filename(grant, id))
-            .chain(discard.iter().cloned())
-            .collect::<Vec<_>>();
-        replace(&path, names.join("\n").as_bytes())
-    }
-
-    pub fn remove(&self, grant: &Grant, id: &str) -> io::Result<()> {
-        if let Some(dir) = &self.directory {
-            check_directory(dir)?;
-            erase(&dir.join(self.filename(grant, id)))?;
+        let record = |names: &HashSet<String>| {
+            let list = names.iter().cloned().collect::<Vec<_>>().join("\n");
+            replace(&path, list.as_bytes())
+        };
+        let count = discard.len();
+        let recorded = record(discard);
+        check_directory(dir)?;
+        discard.retain(|name| erase(&dir.join(name)).is_err());
+        if discard.is_empty() {
+            missing_ok(fs::remove_file(path))
+        } else if discard.len() < count {
+            record(discard)
+        } else {
+            recorded
         }
-        Ok(())
     }
 
-    pub fn save(&self, grant: &Grant, id: &str, machine: &Machine, now: i64) -> io::Result<()> {
+    pub fn save(&self, grant: &Grant, id: &str, machine: &Machine, at: i64) -> io::Result<()> {
         let Some(dir) = &self.directory else {
             return Ok(());
         };
-        let (State::Checked(at) | State::LastKnown(at)) = machine.state(now) else {
-            return self.remove(grant, id);
-        };
-        let threads = machine.threads(now).iter().map(encode).collect::<Vec<_>>();
+        let threads = machine.threads(at).iter().map(encode).collect::<Vec<_>>();
         let record = json!({
             "machine":id, "name": &machine.name, "checked":at, "threads":threads,
             "grantExpires":grant.expires, "linkExpires":machine.link().expires()
@@ -119,16 +106,20 @@ impl Results {
             return Ok(saved);
         };
         let pending = dir.with_extension("pending");
-        let failed = match fs::read_to_string(&pending) {
+        let removed = match fs::read_to_string(&pending) {
             Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
             other => other?,
         };
         for entry in files(dir)? {
             let path = entry.path();
-            if !failed.lines().any(|name| entry.file_name() == name)
-                && entry.file_type()?.is_file()
+            if !removed.lines().any(|name| entry.file_name() == name)
                 && path.extension().is_none()
-                && let Some(record) = http::decode(&fs::read(&path)?)
+                && entry
+                    .file_type()
+                    .inspect_err(|_| saved.read_failed = true)
+                    .is_ok_and(|kind| kind.is_file())
+                && let Ok(bytes) = fs::read(&path).inspect_err(|_| saved.read_failed = true)
+                && let Some(record) = http::decode(&bytes)
                 && record["grantExpires"].as_u64() == Some(grant.expires)
                 && let Some(id) = record["machine"]
                     .as_str()
@@ -143,8 +134,23 @@ impl Results {
                     .insert(entry.file_name().to_string_lossy().into_owned());
             }
         }
-        if saved.discard.is_empty() {
-            missing_ok(fs::remove_file(pending))?;
+        if saved
+            .machines
+            .iter()
+            .filter(|(_, m)| m.link() == Link::Local)
+            .count()
+            > 1
+        {
+            saved.machines.retain(|(id, machine)| {
+                if machine.link() != Link::Local {
+                    return true;
+                }
+                saved.discard.insert(self.filename(grant, id));
+                false
+            });
+        }
+        if saved.discard.is_empty() && !removed.is_empty() {
+            saved.read_failed |= missing_ok(fs::remove_file(pending)).is_err();
         }
         Ok(saved)
     }
