@@ -84,7 +84,7 @@ pub fn page(activity: &Activity, k: &Kit, cx: &Cx<BoxApp>) -> El {
                         .child(address(server))
                 }));
             body.child(paragraph(
-                    "Box covers all projects on this Mac and its linked machines. Thread titles can contain prompt text."
+                    "Box covers all projects on this Mac and its linked machines. Box saves each machine’s last complete check on this Mac, including thread titles that can contain prompt text."
                 ))
                 .child(paragraph(
                     "We recommend Auto. Read only is enough and also permits reading messages. Auto adds actions such as starting and stopping threads. You can choose any level."
@@ -108,7 +108,7 @@ pub fn page(activity: &Activity, k: &Kit, cx: &Cx<BoxApp>) -> El {
         Screen::Busy => body.child(paragraph("Checking access…")),
         Screen::CleanupFailed => body
             .child(heading("Couldn’t finish removing access"))
-            .child(alert(k, "Unlock Keychain and make sure Box can save settings. Retry before quitting or the saved connection may return.").key("cleanup-warning"))
+            .child(alert(k, "Unlock Keychain and make sure Box can update its files in Application Support. Retry before quitting or saved access and activity may return.").key("cleanup-warning"))
             .child(action(k, "retry", "Retry", true).on_press(BoxApp::restore_connection)),
         Screen::Locked => body
             .child(heading("Keychain unavailable"))
@@ -162,6 +162,11 @@ fn action(k: &Kit, key: &'static str, label: &'static str, primary: bool) -> El 
 
 fn notices(activity: &Activity, k: &Kit) -> Vec<El> {
     let mut notices = Vec::new();
+    if let Screen::Connected(connection) = &activity.screen
+        && let Some(warning) = connection.storage_warning
+    {
+        notices.push(alert(k, warning).key("storage-warning"));
+    }
     if activity.unconfirmed {
         notices.push(alert(k, &format!(
             "An earlier approval may still be valid. On the T3 Code server you approved, revoke the matching {} entry under Settings → Sharing & access.",

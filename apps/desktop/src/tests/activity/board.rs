@@ -8,7 +8,6 @@ use crate::activity::Screen;
 use rune::LocalTime;
 use std::time::UNIX_EPOCH;
 
-const NOW: i64 = 1_797_847_320_000;
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
@@ -33,8 +32,7 @@ fn connect(t3: &T3, prefs: Prefs) -> App {
 }
 
 fn connect_on(t3: &T3, mac: &Arc<Mac>, prefs: Prefs) -> App {
-    let mut app = desktop_on(mac, DEV, &Arc::default(), prefs);
-    app.set_wall_time(UNIX_EPOCH + Duration::from_millis(NOW as u64));
+    let mut app = desktop_on(mac, DEV, &Arc::default(), prefs, NOW);
     issue(t3.exchange(&mut app, DEV.0), "dev-grant");
     app
 }

@@ -16,6 +16,7 @@ use std::{
 };
 
 type App = Runtime<BoxApp>;
+const NOW: i64 = 1_797_847_320_000;
 const BOX: (&str, &str) = ("Box", "com.joancaron.box");
 const DEV: (&str, &str) = ("Box Dev", "com.joancaron.box.dev");
 
@@ -23,6 +24,7 @@ const DEV: (&str, &str) = ("Box Dev", "com.joancaron.box.dev");
 struct Vault {
     items: Mutex<HashMap<String, Vec<u8>>>,
     locked: AtomicBool,
+    read_only: AtomicBool,
 }
 
 impl Credentials for Vault {
@@ -34,7 +36,7 @@ impl Credentials for Vault {
     }
 
     fn write(&self, service: &str, value: Option<&[u8]>) -> Result<(), ()> {
-        if self.locked.load(Ordering::SeqCst) {
+        if self.locked.load(Ordering::SeqCst) || self.read_only.load(Ordering::SeqCst) {
             return Err(());
         }
         let mut items = self.items.lock().unwrap();
@@ -102,7 +104,7 @@ fn desktop_with_prefs(
     vault: &Arc<Vault>,
     prefs: Prefs,
 ) -> App {
-    desktop_on(&Arc::default(), edition, vault, prefs)
+    desktop_on(&Arc::default(), edition, vault, prefs, NOW)
 }
 
 fn desktop_on(
@@ -110,18 +112,20 @@ fn desktop_on(
     edition: (&'static str, &'static str),
     vault: &Arc<Vault>,
     prefs: Prefs,
+    at: i64,
 ) -> App {
     let app = crate::app();
     let handle = app.handle();
-    handle.update(BoxApp::restore_connection);
     let state = BoxApp {
-        handle: Some(handle),
+        handle: Some(handle.clone()),
         activity: Activity::new(edition, vault.clone(), mac.clone(), prefs),
         ..BoxApp::default()
     };
     let mut app = app
         .with_state(state)
         .headless_runtime_with_on_ready((960., 640.), Env::default());
+    app.set_wall_time(std::time::UNIX_EPOCH + Duration::from_millis(at as u64));
+    handle.update(BoxApp::restore_connection);
     app.frame(0.);
     click(&mut app, "activity");
     wait(&mut app, |app| {
@@ -741,21 +745,23 @@ fn a_disconnect_interrupted_by_keychain_lock_cannot_restore_the_grant_on_relaunc
 fn an_expired_grant_is_erased_before_the_first_request_on_startup() {
     let t3 = T3::new();
     let vault = Arc::new(Vault::default());
-    let record = json!({
-        "server": t3.address(), "expires": 1, "token":"old-grant", "revoke": format!("{}/revoke", t3.origin)
-    });
-    vault
-        .write(DEV.1, Some(&rune_json::to_vec(&record).unwrap()))
-        .unwrap();
-    let app = desktop(DEV, &vault);
-    assert!(app.find_by_role("text", "Reconnect").is_ok());
-    assert!(app.find_by_role("text", &t3.address()).is_ok());
-    assert!(
-        !String::from_utf8(vault.read(DEV.1).unwrap().unwrap())
-            .unwrap()
-            .contains("old-grant")
-    );
-    assert!(t3.listener.accept().is_err());
+    for expires in [1, u64::MAX] {
+        let record = json!({
+            "server": t3.address(), "expires": expires, "token":"old-grant", "revoke": format!("{}/revoke", t3.origin)
+        });
+        vault
+            .write(DEV.1, Some(&rune_json::to_vec(&record).unwrap()))
+            .unwrap();
+        let app = desktop(DEV, &vault);
+        assert!(app.find_by_role("text", "Reconnect").is_ok());
+        assert!(app.find_by_role("text", &t3.address()).is_ok());
+        assert!(
+            !String::from_utf8(vault.read(DEV.1).unwrap().unwrap())
+                .unwrap()
+                .contains("old-grant")
+        );
+        assert!(t3.listener.accept().is_err());
+    }
 }
 
 #[test]

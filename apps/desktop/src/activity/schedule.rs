@@ -1,11 +1,11 @@
 use super::{
-    BoxApp, Removal, Screen, TIMER, View,
+    BoxApp, Removal, Results, Saved, Screen, TIMER, View,
     check::{self, Discovery, Error, Links, Target},
-    entry_key,
+    entry_key, machine_prefix,
     oauth::{self, Grant},
 };
 use box_core::activity::{
-    Card, Failure, Inactive, Link, Machine, MainThread, Status, board, list, next_change,
+    Card, Failure, Inactive, Link, Machine, MainThread, State, Status, board, list, next_change,
 };
 use rune::{AppHandle, Tx, WakeKey};
 use std::{
@@ -92,6 +92,37 @@ impl Source {
         self.read = Read::Idle;
         self.machine.fail(failure);
     }
+
+    fn checked_at(&self, now: i64) -> Option<i64> {
+        match self.machine.state(now) {
+            State::Checked(at) | State::LastKnown(at) => Some(at),
+            _ => None,
+        }
+    }
+
+    fn permits(&self, saved: Link) -> bool {
+        match (self.machine.link(), saved) {
+            (Link::Local, Link::Local) => true,
+            (current, saved) => current
+                .expires()
+                .zip(saved.expires())
+                .is_some_and(|(until, old)| until >= old),
+        }
+    }
+
+    fn set_link(&mut self, link: Link, now: i64, unsaved: &mut HashSet<String>) {
+        let previous = self.machine.link();
+        self.machine.set_link(link, now);
+        let current = self.machine.link();
+        if (current == Link::Expired && previous != current)
+            || (previous.expires() != current.expires() && self.checked_at(now).is_some())
+        {
+            unsaved.insert(self.id.clone());
+        }
+        if !current.reachable() {
+            self.read = Read::Idle;
+        }
+    }
 }
 
 #[derive(PartialEq)]
@@ -108,17 +139,25 @@ pub struct Connection {
     pub direct_link: bool,
     pub rejected: Option<(String, String)>,
     pub links_unavailable: bool,
+    unsaved: HashSet<String>,
+    discard: HashSet<String>,
+    cleanup_pending: bool,
+    unreadable: Option<HashSet<String>>,
+    links_known: bool,
+    pub storage_warning: Option<&'static str>,
+    results: Results,
     expires: f64,
     next_check: f64,
-    next_change: Option<i64>,
+    next_change: i64,
     discovering: bool,
     sources: Vec<Source>,
 }
 
 impl Connection {
-    pub(super) fn new(grant: Grant, now: f64) -> Self {
+    pub(super) fn new(grant: Grant, results: Results, now: f64) -> Self {
         Self {
             expires: now + grant.expires.saturating_sub(oauth::now()) as f64,
+            next_change: oauth::expiry_ms(grant.expires),
             grant,
             manage: false,
             remembered: None,
@@ -126,9 +165,58 @@ impl Connection {
             rejected: None,
             links_unavailable: false,
             next_check: now,
-            next_change: None,
             discovering: false,
             sources: vec![Source::new(Target::local(""))],
+            results,
+            unsaved: HashSet::new(),
+            discard: HashSet::new(),
+            cleanup_pending: false,
+            unreadable: None,
+            links_known: false,
+            storage_warning: None,
+        }
+    }
+
+    fn needs_restore(&self) -> bool {
+        self.unreadable
+            .as_ref()
+            .is_none_or(|names| !names.is_empty())
+    }
+
+    fn restore_results(&mut self, saved: Saved, now: i64) {
+        self.unreadable = Some(saved.unreadable);
+        self.discard.extend(saved.discard);
+        self.cleanup_pending |= saved.cleanup_pending;
+        let discovered = !self.sources[0].id.is_empty();
+        for (id, machine) in saved.machines {
+            if self.unsaved.contains(&id) {
+                continue;
+            }
+            let local = machine.link() == Link::Local;
+            let mut source = Source {
+                id,
+                machine,
+                read: Read::Idle,
+            };
+            if discovered
+                && let Some(current) = self.sources.iter_mut().find(|s| s.id == source.id)
+                && current.permits(source.machine.link())
+            {
+                let link = current.machine.link();
+                if source.machine.name != current.machine.name {
+                    self.unsaved.insert(source.id);
+                    source.machine.name = std::mem::take(&mut current.machine.name);
+                }
+                current.machine = source.machine;
+                current.set_link(link, now, &mut self.unsaved);
+            } else if local && !discovered {
+                self.sources[0] = source;
+            } else if !local && !self.links_known && self.sources[0].id != source.id {
+                self.sources.push(source);
+            } else {
+                self.discard
+                    .insert(self.results.filename(&self.grant, &source.id));
+            }
         }
     }
 
@@ -152,8 +240,8 @@ impl Connection {
         Some((&source.machine.name, thread))
     }
 
-    pub(super) fn expired(&self, now: f64) -> bool {
-        now >= self.expires || oauth::now() >= self.grant.expires
+    pub(super) fn expired(&self, tx: &Tx) -> bool {
+        tx.clock() >= self.expires || tx.unix_ms() >= oauth::expiry_ms(self.grant.expires)
     }
 
     fn schedule(&self, tx: &mut Tx) {
@@ -189,23 +277,40 @@ impl Connection {
         tx: &mut Tx,
         change: impl FnOnce(&mut Self),
     ) {
+        self.publish_with_results(None, view, inactive, tx, change);
+    }
+
+    pub(super) fn publish_with_results(
+        &mut self,
+        saved: Option<Saved>,
+        view: View,
+        inactive: Inactive,
+        tx: &mut Tx,
+        change: impl FnOnce(&mut Self),
+    ) {
         let now = tx.unix_ms();
-        let previous = tx.focus_within("main-threads").then(|| {
-            let at = self.next_change.map_or(now, |at| now.min(at - 1));
-            self.order(view, at, inactive)
-        });
+        let previous = tx
+            .focus_within("main-threads")
+            .then(|| self.order(view, now.min(self.next_change - 1), inactive));
+        if let Some(saved) = saved {
+            self.restore_results(saved, now);
+        }
         change(self);
+        for source in &mut self.sources {
+            if source.machine.link().expires().is_some_and(|at| at <= now) {
+                source.set_link(Link::Expired, now, &mut self.unsaved);
+            }
+        }
+        self.save_changes(now);
         if let Some((machine, id)) = &self.rejected
             && self.thread(machine, id, now, inactive).is_none()
         {
             self.rejected = None;
         }
-        self.next_change = next_change(self.machines(), now, inactive);
-        if let Some(at) = self.next_change {
-            tx.wake_at_unix_key(CHANGE_TIMER, at);
-        } else {
-            tx.cancel_wake(CHANGE_TIMER);
-        }
+        let expiry = oauth::expiry_ms(self.grant.expires);
+        self.next_change =
+            next_change(self.machines(), now, inactive).map_or(expiry, |at| at.min(expiry));
+        tx.wake_at_unix_key(CHANGE_TIMER, self.next_change);
         self.schedule(tx);
         tx.instant();
         if let Some(order) = previous
@@ -228,19 +333,78 @@ impl Connection {
         }
     }
 
+    fn save_changes(&mut self, now: i64) {
+        let Some(unreadable) = &mut self.unreadable else {
+            self.storage_warning = Some(
+                "Box couldn’t verify saved activity. Removed activity may return if you quit. Allow access to Application Support and refresh before quitting.",
+            );
+            return;
+        };
+        let mut updates = Vec::new();
+        for id in self.unsaved.drain() {
+            let name = self.results.filename(&self.grant, &id);
+            unreadable.remove(&name);
+            if let Some(source) = self.sources.iter().find(|s| s.id == id)
+                && let Some(at) = source.checked_at(now)
+            {
+                updates.push((id, name, &source.machine, at));
+            } else {
+                self.remembered
+                    .take_if(|key| key.starts_with(&machine_prefix(&id)));
+                self.discard.insert(name);
+            }
+        }
+        if self.links_known && !unreadable.is_empty() {
+            let permitted: HashSet<_> = self
+                .sources
+                .iter()
+                .filter(|s| s.machine.link() != Link::Expired)
+                .map(|s| self.results.filename(&self.grant, &s.id))
+                .collect();
+            self.discard
+                .extend(unreadable.difference(&permitted).cloned());
+        }
+        unreadable.retain(|name| !self.discard.contains(name));
+        self.cleanup_pending = (self.cleanup_pending || !self.discard.is_empty())
+            && self.results.cleanup(&mut self.discard).is_err();
+        let pending = if self.cleanup_pending && !updates.is_empty() {
+            self.results.pending()
+        } else {
+            Ok(HashSet::new())
+        };
+        for (id, name, machine, at) in updates {
+            if self.discard.contains(&name)
+                || pending.as_ref().map_or(true, |names| names.contains(&name))
+                || self.results.save(&self.grant, &id, machine, at).is_err()
+            {
+                self.unsaved.insert(id);
+            }
+        }
+        self.storage_warning = if self.cleanup_pending && !self.discard.is_empty() {
+            Some(
+                "Box couldn’t record the cleanup. Removed activity may return if you quit. Allow writes to Application Support and refresh before quitting.",
+            )
+        } else if self.cleanup_pending || !self.unsaved.is_empty() || !self.discard.is_empty() {
+            Some(
+                "Box couldn’t update saved activity on this Mac. Allow writes to Application Support and refresh before quitting.",
+            )
+        } else if !unreadable.is_empty() {
+            Some(
+                "Box couldn’t read some saved activity. Check that Box can access Application Support.",
+            )
+        } else {
+            None
+        };
+    }
+
     fn advance(&mut self, now: f64, view: View, inactive: Inactive, tx: &mut Tx) -> bool {
         let wall = tx.unix_ms();
-        if !self.next_change.is_some_and(|at| wall >= at)
-            && !self.sources.iter().any(|s| s.timed_out(now))
-        {
+        if wall < self.next_change && !self.sources.iter().any(|s| s.timed_out(now)) {
             return false;
         }
         self.publish(view, inactive, tx, |connection| {
             for source in &mut connection.sources {
-                source.machine.expire(wall);
-                if !source.machine.link().reachable() {
-                    source.read = Read::Idle;
-                } else if source.timed_out(now) {
+                if source.timed_out(now) {
                     source.fail(Failure::Incomplete);
                 }
             }
@@ -256,7 +420,12 @@ impl Connection {
 
     fn replace_sources(&mut self, discovery: Discovery, now: i64) {
         if self.sources[0].id != discovery.local.id {
-            self.sources.retain(|s| s.id != discovery.local.id);
+            if let Some(i) = self.sources.iter().position(|s| s.id == discovery.local.id) {
+                self.unsaved.insert(self.sources.remove(i).id);
+            }
+            if !self.sources[0].id.is_empty() {
+                self.unsaved.insert(self.sources[0].id.clone());
+            }
             self.sources[0] = Source::new(discovery.local);
         }
         self.sources[0].machine.set_link(Link::Local, now);
@@ -264,14 +433,18 @@ impl Connection {
         let links = match discovery.links {
             Links::Complete(links) => links,
             Links::Incomplete { expired } => {
+                if self.needs_restore() {
+                    self.unsaved.extend(expired.iter().cloned());
+                }
                 for source in &mut self.sources[1..] {
                     if expired.contains(&source.id) {
-                        source.machine.set_link(Link::Expired, now);
+                        source.set_link(Link::Expired, now, &mut self.unsaved);
                     }
                 }
                 return;
             }
         };
+        self.links_known = true;
         let mut previous: HashMap<_, _> = self
             .sources
             .drain(1..)
@@ -281,17 +454,22 @@ impl Connection {
             let link = target.link;
             let mut source = match previous.remove(&target.id) {
                 Some(mut source) => {
+                    if link.expires() < source.machine.link().expires() {
+                        self.discard
+                            .insert(self.results.filename(&self.grant, &source.id));
+                    }
+                    if source.machine.name != target.label && source.checked_at(now).is_some() {
+                        self.unsaved.insert(source.id.clone());
+                    }
                     source.machine.name = target.label;
                     source
                 }
                 _ => Source::new(target),
             };
-            source.machine.set_link(link, now);
-            if !source.machine.link().reachable() {
-                source.read = Read::Idle;
-            }
+            source.set_link(link, now, &mut self.unsaved);
             self.sources.push(source);
         }
+        self.unsaved.extend(previous.into_keys());
     }
 }
 
@@ -304,7 +482,7 @@ impl BoxApp {
         let Screen::Connected(connection) = &mut self.activity.screen else {
             return false;
         };
-        if connection.expired(now) {
+        if connection.expired(tx) {
             self.end_connection(Removal::Reconnect, tx);
             return true;
         }
@@ -338,19 +516,27 @@ impl BoxApp {
         let Screen::Connected(connection) = &mut self.activity.screen else {
             return;
         };
-        if connection.expired(tx.clock()) || matches!(result, Err(Error::Unauthorized)) {
+        if connection.expired(tx) || matches!(result, Err(Error::Unauthorized)) {
             return self.end_connection(Removal::Reconnect, tx);
         }
         connection.discovering = false;
         let view = self.activity.view;
         let inactive = self.activity.inactive.filter;
         connection.advance(tx.clock(), view, inactive, tx);
-        let Ok(discovery) = result else {
-            return connection.publish(view, inactive, tx, Connection::unavailable);
-        };
         let now = tx.unix_ms();
         let deadline = tx.clock() + READ_TIMEOUT;
-        connection.publish(view, inactive, tx, |connection| {
+        let saved = if connection.needs_restore() {
+            connection
+                .results
+                .load(&connection.grant, now, connection.unreadable.as_ref())
+                .ok()
+        } else {
+            None
+        };
+        connection.publish_with_results(saved, view, inactive, tx, |connection| {
+            let Ok(discovery) = result else {
+                return connection.unavailable();
+            };
             connection.replace_sources(discovery, now);
             for source in &mut connection.sources {
                 if connection.links_unavailable && source.machine.link() != Link::Local {
@@ -379,15 +565,15 @@ impl BoxApp {
         let Screen::Connected(connection) = &mut self.activity.screen else {
             return;
         };
+        if connection.expired(tx) {
+            return self.end_connection(Removal::Reconnect, tx);
+        }
         let view = self.activity.view;
         let inactive = self.activity.inactive.filter;
         connection.advance(tx.clock(), view, inactive, tx);
         let Some(index) = connection.sources.iter().position(|s| s.id == id) else {
             return;
         };
-        if connection.expired(tx.clock()) {
-            return self.end_connection(Removal::Reconnect, tx);
-        }
         match &connection.sources[index].read {
             Read::Queued => {
                 let deadline = tx.clock() + READ_TIMEOUT;
@@ -420,6 +606,7 @@ impl BoxApp {
                 let source = &mut connection.sources[index];
                 source.read = Read::Idle;
                 source.machine.complete(now, threads);
+                connection.unsaved.insert(source.id.clone());
             }),
         }
     }
