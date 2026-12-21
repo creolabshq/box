@@ -1,8 +1,8 @@
-use rune_http::{Client, ClientConfig, ProxyConfig, Request, Response};
+use rune_http::{Client, ClientConfig, Error, ProxyConfig, Request, Response};
 use rune_json::{ParseOptions, Value, json, parse_owned_with, to_vec};
 use std::time::Duration;
 
-pub fn send(request: Request) -> Option<Response> {
+pub fn send(request: Request) -> Result<Response, Error> {
     let client = Client::with_config(
         ClientConfig::new()
             .proxy(ProxyConfig::None)
@@ -10,11 +10,11 @@ pub fn send(request: Request) -> Option<Response> {
     );
     #[cfg(target_os = "macos")]
     let client = client.with_tls(std::sync::Arc::new(mac::Tls));
-    client.send(&request).ok()
+    client.send(&request)
 }
 
 pub fn json(request: Request) -> Option<Value> {
-    let response = send(request)?;
+    let response = send(request).ok()?;
     if !matches!(response.status(), 200 | 201) {
         return None;
     }
@@ -28,6 +28,7 @@ pub(super) fn body(response: Response) -> Option<Value> {
 pub enum Reply {
     Data(Value),
     Unauthorized,
+    ServerUnavailable,
     Unavailable,
     Failed,
 }
@@ -59,8 +60,10 @@ pub fn call(
         .header("MCP-Protocol-Version", VERSION)
         .header("Authorization", format!("Bearer {}", grant.token))
         .body(data);
-    let Some(response) = send(request) else {
-        return Reply::Unavailable;
+    let response = match send(request) {
+        Ok(response) => response,
+        Err(Error::Connect(_) | Error::Dns(_) | Error::Tls(_)) => return Reply::ServerUnavailable,
+        Err(_) => return Reply::Unavailable,
     };
     if response.status() == 401
         || response

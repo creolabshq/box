@@ -5,7 +5,10 @@ use super::{
 };
 use box_core::activity::{Failure, Link, Machine, MainThread, next_change};
 use rune::{AppHandle, Tx, WakeKey};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Weak},
+};
 
 pub(super) const CHANGE_TIMER: WakeKey = WakeKey::new(5);
 const CHECK_INTERVAL: f64 = 30.;
@@ -37,11 +40,14 @@ impl Source {
         name: &'static str,
         grant: &Grant,
         deadline: f64,
+        workers: &mut HashMap<String, Weak<()>>,
     ) {
         let link = self.machine.link();
-        if !link.reachable() || self.reading.is_some() {
+        if !link.reachable() || self.reading.is_some() || workers.contains_key(&self.id) {
             return;
         }
+        let worker = Arc::new(());
+        workers.insert(self.id.clone(), Arc::downgrade(&worker));
         let id = self.id.clone();
         let grant = grant.clone();
         let read = Reading {
@@ -53,6 +59,7 @@ impl Source {
             handle,
             move || {
                 let result = check::read(name, &grant, &id, link != Link::Local, &attempt);
+                drop(worker);
                 (attempt, result)
             },
             |app, (attempt, result), tx| {
@@ -87,6 +94,7 @@ pub struct Connection {
     next_change: Option<i64>,
     discovering: bool,
     sources: Vec<Source>,
+    workers: HashMap<String, Weak<()>>,
 }
 
 impl Connection {
@@ -99,6 +107,7 @@ impl Connection {
             next_change: None,
             discovering: false,
             sources: vec![Source::new(Target::local(""))],
+            workers: HashMap::new(),
         }
     }
 
@@ -235,8 +244,17 @@ impl BoxApp {
         let deadline = tx.clock() + READ_TIMEOUT;
         connection.publish(tx, |connection| {
             connection.replace_sources(targets, now);
+            connection
+                .workers
+                .retain(|_, worker| worker.strong_count() > 0);
             for source in &mut connection.sources {
-                source.check(self.handle.clone(), name, &connection.grant, deadline);
+                source.check(
+                    self.handle.clone(),
+                    name,
+                    &connection.grant,
+                    deadline,
+                    &mut connection.workers,
+                );
             }
         });
     }

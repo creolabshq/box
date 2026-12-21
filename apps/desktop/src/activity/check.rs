@@ -39,7 +39,9 @@ pub fn discover(name: &str, grant: &Grant, attempt: &Weak<()>) -> Result<Vec<Tar
     match http::call(name, grant, 1, "t3_environment_links", json!({})) {
         Reply::Data(data) => targets(&data).ok_or(Error::Failed(Failure::Unavailable)),
         Reply::Unauthorized => Err(Error::Unauthorized),
-        Reply::Failed | Reply::Unavailable => Err(Error::Failed(Failure::Unavailable)),
+        Reply::Failed | Reply::Unavailable | Reply::ServerUnavailable => {
+            Err(Error::Failed(Failure::Unavailable))
+        }
     }
 }
 
@@ -86,22 +88,17 @@ pub fn read(
             arguments["environmentId"] = machine.into();
         }
         id += 1;
+        let failure = if id == 1 {
+            Failure::Unavailable
+        } else {
+            Failure::Incomplete
+        };
         match http::call(name, grant, id, tool, arguments) {
             Reply::Data(page) => Ok(page),
             Reply::Unauthorized => Err(Error::Unauthorized),
             Reply::Failed => Err(Error::Failed(Failure::Incomplete)),
-            Reply::Unavailable => {
-                let failure = if id == 1 {
-                    Failure::Unavailable
-                } else {
-                    Failure::Incomplete
-                };
-                if remote {
-                    Err(Error::Failed(failure))
-                } else {
-                    Err(Error::ServerUnavailable(failure))
-                }
-            }
+            Reply::Unavailable if remote => Err(Error::Failed(failure)),
+            Reply::Unavailable | Reply::ServerUnavailable => Err(Error::ServerUnavailable(failure)),
         }
     };
     let mut projects = HashMap::new();

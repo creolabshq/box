@@ -261,9 +261,11 @@ fn a_slow_machine_ages_during_its_read_without_delaying_manual_or_background_che
     complete(&t3, &mut app, mac, json!([]));
     wait(&mut app, |app| (cards(app).len() == 1).then_some(()));
     app.frame(29.);
-    slow.reply(json!({"threads":[proof(false)], "nextCursor":null}));
     app.window_focus(false);
     assert!(matches!(app.request_close(), rune::CloseResponse::Close));
+    app.poll_hidden();
+    assert_eq!(app.next_wake(), Some(Duration::from_secs(1)));
+    slow.reply(json!({"threads":[proof(false)], "nextCursor":null}));
     app.frame_after_gap(1.);
     let (mac, remote) = both(&t3, &mut app);
     assert!(app.state.page == Page::Home);
@@ -326,6 +328,67 @@ fn lost_discovery_keeps_both_results_but_link_expiry_or_removal_forgets_cedar() 
         assert!(cards(&app)[0].contains("This Mac"));
         assert!(t3.listener.accept().is_err());
     }
+}
+
+#[test]
+fn a_reconnected_machine_waits_for_its_interrupted_request_to_finish() {
+    let t3 = T3::new();
+    let mut app = initial_check(&t3);
+    click(&mut app, "refresh");
+    let (mac, remote) = both(&t3, &mut app);
+    complete(&t3, &mut app, mac, json!([]));
+    let held = threads(&t3, &mut app, remote);
+    wait(&mut app, |app| (cards(app).len() == 1).then_some(()));
+
+    for (status, result) in [("unreachable", "waiting"), ("reachable", "running")] {
+        click(&mut app, "refresh");
+        discover(&t3, &mut app, cedar(status, NOW + DAY));
+        let mac = t3.call(&mut app, TOKEN, "t3_project_list");
+        assert!(mac.arguments.get("environmentId").is_none());
+        complete(&t3, &mut app, mac, json!([trail(result)]));
+        wait(&mut app, |app| {
+            (cards(app).len() == 2 && cards(app)[0].starts_with("Last known")).then_some(())
+        });
+    }
+    wait(&mut app, |app| {
+        app.find_by_role("group", "In progress, 1 current").ok()
+    });
+    assert!(t3.listener.accept().is_err());
+    held.reply(json!({"threads":[], "nextCursor":null}));
+    app.frame(30.);
+    let (mac, remote) = both(&t3, &mut app);
+    assert!(cards(&app)[0].starts_with("Last known"));
+    complete(&t3, &mut app, mac, json!([]));
+    complete(&t3, &mut app, remote, json!([proof(true)]));
+    wait(&mut app, |app| {
+        app.find_by_role("group", "Awaiting response, 1 current")
+            .ok()
+    });
+}
+
+#[test]
+fn losing_the_server_during_a_linked_read_also_affects_this_mac() {
+    let t3 = T3::new();
+    let mut app = initial_check(&t3);
+    app.frame(30.);
+    let (mac, remote) = both(&t3, &mut app);
+    complete(&t3, &mut app, mac, json!([trail("waiting")]));
+    let held = threads(&t3, &mut app, remote);
+    wait(&mut app, |app| {
+        app.find_by_role("group", "Waiting, 1 current").ok()
+    });
+    drop(t3);
+    held.reply(json!({"threads":[], "nextCursor":1}));
+    wait(&mut app, |app| {
+        app.find_by_role("group", "Awaiting response, 0 current")
+            .ok()
+    });
+    assert!(app.find_by_role("group", "Waiting, 0 current").is_ok());
+    assert!(
+        cards(&app)
+            .iter()
+            .all(|name| name.starts_with("Last known"))
+    );
 }
 
 #[test]
