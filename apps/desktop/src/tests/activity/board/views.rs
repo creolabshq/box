@@ -1,0 +1,263 @@
+use super::*;
+use box_core::activity::{Failure, Machine, Status};
+use rune::rune_a11y::Action;
+
+#[test]
+fn switching_views_keeps_the_results_and_the_next_check() {
+    let t3 = T3::new();
+    let mut app = connect(&t3, Prefs::memory());
+    t3.check(
+        &mut app,
+        "dev-grant",
+        projects(),
+        json!([thread(
+            "trail",
+            "field-guide",
+            "Index trail maps",
+            "running",
+            NOW
+        )]),
+    );
+    wait(&mut app, |app| (cards(app).len() == 1).then_some(()));
+    let entries = cards(&app);
+    app.find_by_role("button", &entries[0]).unwrap();
+    click(&mut app, "home");
+    click(&mut app, "open-activity");
+    assert_view(&app, "Kanban");
+    assert_eq!(focused(&app), "Kanban");
+    app.frame(15.);
+    press(&mut app, Key::Right);
+    assert_view(&app, "List");
+    assert_eq!(focused(&app), "List");
+    assert!(lanes(&app).is_empty());
+    assert_eq!(cards(&app), entries);
+    assert!(
+        app.accessibility_action_by_role("button", &entries[0], Action::Click, None)
+            .unwrap()
+    );
+    app.frame(0.);
+    assert_eq!(focused(&app), entries[0]);
+    press(&mut app, Key::Escape);
+    assert_eq!(focused(&app), "List");
+    press(&mut app, Key::Left);
+    assert_view(&app, "Kanban");
+    assert_eq!(lanes(&app)[0].0, "In progress, 1 current");
+    press(&mut app, Key::Tab);
+    assert_eq!(focused(&app), "Refresh");
+    click(&mut app, "list");
+    app.frame(14.);
+    assert!(t3.listener.accept().is_err());
+    app.frame(1.);
+    t3.check(&mut app, "dev-grant", projects(), json!([]));
+    wait(&mut app, |app| {
+        app.find_by_role("text", "No matching activity").ok()
+    });
+    assert_view(&app, "List");
+    assert!(app.find_by_role("text", "This Mac").is_ok());
+    press(&mut app, Key::Down);
+    assert_eq!(focused(&app), "List");
+    assert!(app.take_announcements().is_empty());
+}
+
+#[test]
+fn each_edition_remembers_only_its_view_across_launches() {
+    let t3 = T3::new();
+    let vault = Arc::new(Vault::default());
+    let dir = std::env::temp_dir().join(format!("box-views-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let launch = |edition: (&'static str, &'static str), token| {
+        let mut app = desktop_with_prefs(edition, &vault, Prefs::at(dir.join(edition.1)));
+        if app.find("t3").is_some() {
+            issue(t3.exchange(&mut app, edition.0), token);
+        }
+        t3.check(
+            &mut app,
+            token,
+            projects(),
+            json!([
+                thread("trail", "field-guide", "Index trail maps", "running", NOW),
+                thread("dial", "pocket-radio", "Tune the dial", "waiting", NOW),
+            ]),
+        );
+        wait(&mut app, |app| (cards(app).len() == 2).then_some(()));
+        app
+    };
+    let mut app = launch(DEV, "dev-grant");
+    assert_view(&app, "Kanban");
+    click(&mut app, "list");
+    press(&mut app, Key::Down);
+    press(&mut app, Key::Down);
+    assert_eq!(focused(&app), cards(&app)[1]);
+    drop(app);
+
+    assert_view(&launch(BOX, "box-grant"), "Kanban");
+    let mut app = launch(DEV, "dev-grant");
+    assert_view(&app, "List");
+    click(&mut app, "activity");
+    press(&mut app, Key::Enter);
+    assert_eq!(focused(&app), cards(&app)[0]);
+    drop(app);
+    let path = dir.join(DEV.1);
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(!saved.contains("marker") && !saved.contains("dev-grant") && !saved.contains("dial"));
+    Prefs::at(path).set("activityView", &3).unwrap();
+    assert_view(&launch(DEV, "dev-grant"), "Kanban");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn cedar_keeps_its_own_focus_and_last_known_entries_in_both_views() {
+    let t3 = T3::new();
+    let mut app = connect(&t3, Prefs::memory());
+    t3.check(
+        &mut app,
+        "dev-grant",
+        projects(),
+        json!([
+            thread("trail", "field-guide", "Index trail maps", "running", NOW),
+            thread("dial", "pocket-radio", "Tune the dial", "waiting", NOW),
+        ]),
+    );
+    wait(&mut app, |app| (cards(app).len() == 2).then_some(()));
+    let Screen::Connected(connection) = &mut app.state.activity.screen else {
+        panic!()
+    };
+    let mut cedar = Machine::new("Cedar");
+    cedar.complete(
+        NOW - 5_000,
+        connection
+            .this_mac
+            .threads()
+            .iter()
+            .cloned()
+            .map(|mut thread| {
+                thread.machine = "cedar".into();
+                if thread.id == "trail" {
+                    thread.status = Status::Completed;
+                } else {
+                    thread.status = Status::InProgress;
+                    thread.wait = None;
+                }
+                thread
+            }),
+    );
+    cedar.fail(Failure::Unavailable);
+    connection.linked.push(cedar);
+    click(&mut app, "activity");
+
+    let checked = format!("Last known {}", when(NOW - 5_000));
+    let maps = format!(
+        "{checked}. Index trail maps. Completed. Field Guide, Cedar. Last activity {}. Direct link unavailable",
+        when(NOW)
+    );
+    let mac = card("Index trail maps", "In progress", "Field Guide", Some(NOW));
+    let board = cards(&app);
+    assert_eq!(board.len(), 4);
+    assert_eq!(board[0], mac);
+    assert_eq!(board[3], maps);
+    assert_eq!(lanes(&app)[0].0, "In progress, 1 current");
+    assert_eq!(lanes(&app)[2].0, "Completed, 0 current");
+    let dividers = |app: &App| {
+        app.elements()
+            .iter()
+            .filter(|e| e.text.as_deref() == Some("Last known"))
+            .count()
+    };
+    assert_eq!(dividers(&app), 2);
+    let cedar_key = app.find_by_role("button", &maps).unwrap().key.unwrap();
+    click(&mut app, &cedar_key);
+    assert_eq!(focused(&app), maps);
+    press(&mut app, Key::Enter);
+    click(&mut app, "list");
+    assert_eq!(focused(&app), maps);
+    assert_eq!(cards(&app), [0, 2, 1, 3].map(|i| board[i].as_str()));
+    assert_eq!(dividers(&app), 1);
+    assert!(app.find_by_role("text", &checked).is_ok());
+    assert!(app.find_by_role("text", "Cedar").is_ok());
+    assert_eq!(spoken(&app, &cedar_key).0.as_deref(), Some(maps.as_str()));
+    press(&mut app, Key::Up);
+    assert_eq!(focused(&app), board[1]);
+    assert!(app.accessibility_action(&cedar_key, Action::Click, None));
+    app.frame(0.);
+    assert_eq!(focused(&app), maps);
+    click(&mut app, "home");
+    click(&mut app, "open-activity");
+    assert_eq!(focused(&app), "List");
+    press(&mut app, Key::Left);
+    press(&mut app, Key::Enter);
+    assert_eq!(focused(&app), maps);
+    assert!(app.take_url_requests().is_empty());
+    assert!(app.take_announcements().is_empty());
+}
+
+#[test]
+fn checks_keep_focus_on_the_thread_then_its_neighbors_then_the_switch() {
+    for view in ["kanban", "list"] {
+        let t3 = T3::new();
+        let mut app = connect(&t3, Prefs::memory());
+        let trail = |status| thread("trail", "field-guide", "Index trail maps", status, NOW);
+        let dial = thread("dial", "pocket-radio", "Tune the dial", "waiting", NOW);
+        let proof = thread("proof", "almanac", "Print the proof", "failed", NOW);
+        let atlas = thread(
+            "atlas",
+            "almanac",
+            "Print the atlas",
+            "completed",
+            NOW - DAY,
+        );
+        let check = |app: &mut App, threads: Value| {
+            let count = threads.len();
+            t3.check(app, "dev-grant", projects(), threads);
+            wait(app, |app| (cards(app).len() == count).then_some(()));
+        };
+        check(
+            &mut app,
+            json!([trail("running"), dial.clone(), atlas.clone()]),
+        );
+        click(&mut app, view);
+        press(&mut app, Key::Down);
+        assert!(focused(&app).starts_with("Index trail maps"));
+        app.frame(30.);
+        check(
+            &mut app,
+            json!([trail("failed"), dial.clone(), proof.clone(), atlas.clone()]),
+        );
+        assert!(focused(&app).starts_with("Index trail maps. Failed"));
+
+        app.frame(30.);
+        t3.call(&mut app, "dev-grant", "t3_environment_links")
+            .request
+            .respond(503, "", json!({}));
+        wait(&mut app, |app| {
+            (cards(app)[0].starts_with("Last known")).then_some(())
+        });
+        assert!(focused(&app).starts_with(&format!(
+            "Last known {}. Index trail maps",
+            when(NOW + 30_000)
+        )));
+
+        app.frame(30.);
+        check(&mut app, json!([dial.clone(), proof.clone(), atlas]));
+        assert!(
+            focused(&app).starts_with("Print the atlas"),
+            "{}",
+            focused(&app)
+        );
+        app.frame(30.);
+        check(&mut app, json!([dial, proof]));
+        assert!(focused(&app).starts_with("Print the proof"));
+        app.frame(30.);
+        check(&mut app, json!([]));
+        assert_eq!(focused(&app).to_lowercase(), view);
+
+        app.frame(30.);
+        check(&mut app, json!([trail("running")]));
+        press(&mut app, Key::Tab);
+        assert_eq!(focused(&app), "Refresh");
+        app.frame(30.);
+        check(&mut app, json!([]));
+        assert_eq!(focused(&app), "Refresh");
+        assert!(app.take_announcements().is_empty());
+        assert!(app.take_url_requests().is_empty());
+    }
+}

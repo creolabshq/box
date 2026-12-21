@@ -4,10 +4,12 @@ mod oauth;
 mod store;
 
 use crate::{BoxApp, Page};
-use box_core::activity::{Failure, Machine};
+use box_core::activity::{Failure, Machine, MainThread, board, list, next_change};
 use rune::{Chord, ChordKey, ChordMod, KeyEvent, Tx, WakeKey, prefs::Prefs};
+use rune_base64::URL_SAFE_NO_PAD;
 use rune_http::{Scheme, Url};
 use std::{
+    collections::HashSet,
     net::IpAddr,
     sync::{Arc, Weak},
     thread,
@@ -16,6 +18,8 @@ pub use store::Credentials;
 use store::{Access, Removal, Store};
 
 const TIMER: WakeKey = WakeKey::new(4);
+const VISIBILITY: WakeKey = WakeKey::new(5);
+const VIEW: &str = "activityView";
 const KEEP_SERVER: &str = "keepServerOnPendingRemoval";
 const REVOCATION_WARNING: &str = "unconfirmedRevocation";
 const UNAVAILABLE: &str = "Couldn’t connect. Check the address and make sure T3 Code is running.";
@@ -62,19 +66,98 @@ pub enum Screen {
     Busy,
     Locked,
     CleanupFailed,
-    Connected(Connection),
+    Connected(Box<Connection>),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum View {
+    Kanban,
+    List,
+}
+
+impl View {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Kanban => "Kanban",
+            Self::List => "List",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Kanban => "kanban",
+            Self::List => "list",
+        }
+    }
 }
 
 pub struct Connection {
     pub grant: oauth::Grant,
     pub manage: bool,
     pub this_mac: Machine,
+    pub linked: Vec<Machine>,
+    pub remembered: Option<String>,
     expires: f64,
     next_check: f64,
+    changes_at: Option<i64>,
+}
+
+pub fn entry_key(thread: &MainThread) -> String {
+    let machine = URL_SAFE_NO_PAD.encode(thread.machine.as_bytes());
+    let id = URL_SAFE_NO_PAD.encode(thread.id.as_bytes());
+    format!("thread-{machine}.{id}")
+}
+
+impl Connection {
+    pub fn machines(&self) -> impl Iterator<Item = &Machine> {
+        std::iter::once(&self.this_mac).chain(&self.linked)
+    }
+
+    fn order(&self, view: View, at: i64) -> Vec<String> {
+        let columns = board(self.machines(), at);
+        match view {
+            View::Kanban => columns
+                .iter()
+                .flat_map(|column| &column.cards)
+                .map(|card| entry_key(card.thread))
+                .collect(),
+            View::List => list(&columns).map(|card| entry_key(card.thread)).collect(),
+        }
+    }
+
+    fn update(&mut self, view: View, tx: &mut Tx, change: impl FnOnce(&mut Self)) {
+        let now = tx.unix_ms();
+        let previous = tx
+            .focus_within("main-threads")
+            .then(|| self.order(view, self.changes_at.map_or(now, |at| now.min(at - 1))));
+        change(self);
+        self.changes_at = next_change(self.machines(), now);
+        if let Some(at) = self.changes_at {
+            tx.wake_at_unix_key(VISIBILITY, at);
+        } else {
+            tx.cancel_wake(VISIBILITY);
+        }
+        if let Some(order) = previous
+            && let Some(index) = order
+                .iter()
+                .position(|key| Some(key.as_str()) == tx.focused())
+        {
+            let present: HashSet<_> = self.order(view, now).into_iter().collect();
+            let target = order[index..]
+                .iter()
+                .chain(order[..index].iter().rev())
+                .find(|key| present.contains(*key))
+                .map_or(view.key(), String::as_str);
+            tx.focus(target, tx.focus_visible());
+            tx.scroll_into_view(target);
+        }
+    }
 }
 
 pub struct Activity {
     pub screen: Screen,
+    pub view: View,
+    pub view_unsaved: bool,
     pub server: Option<Server>,
     pub error: Option<&'static str>,
     attempt: Arc<()>,
@@ -109,6 +192,11 @@ impl Activity {
     ) -> Self {
         Self {
             screen: Screen::Picker,
+            view: match prefs.get::<String>(VIEW).as_deref() {
+                Some("List") => View::List,
+                _ => View::Kanban,
+            },
+            view_unsaved: false,
             server: None,
             error: None,
             attempt: Arc::new(()),
@@ -134,6 +222,22 @@ impl Activity {
 
     pub fn name(&self) -> &'static str {
         self.store.name
+    }
+
+    pub fn set_view(&mut self, view: View, tx: &mut Tx) {
+        if self.view != view || self.view_unsaved {
+            self.view = view;
+            self.view_unsaved =
+                self.prefs.set(VIEW, view.label()).is_err() || !self.prefs.is_persistent();
+        }
+        let target = tx
+            .focused()
+            .filter(|_| tx.focus_within("main-threads"))
+            .unwrap_or(view.key())
+            .to_owned();
+        tx.focus(&target, tx.focus_visible());
+        tx.scroll_into_view(target);
+        tx.instant();
     }
 
     fn save_revocation_warning(&mut self) {
@@ -167,7 +271,7 @@ impl Activity {
             Screen::Busy => "activity",
             Screen::Locked | Screen::CleanupFailed => "retry",
             Screen::Connected(connection) if connection.manage => "disconnect",
-            Screen::Connected(_) => "refresh",
+            Screen::Connected(_) => self.view.key(),
         }
     }
 
@@ -247,13 +351,16 @@ impl BoxApp {
                 self.activity.server = None;
                 let expires = tx.clock() + grant.expires.saturating_sub(oauth::now()) as f64;
                 self.show_activity(
-                    Screen::Connected(Connection {
+                    Screen::Connected(Box::new(Connection {
                         grant,
                         manage: false,
-                        this_mac: Machine::default(),
+                        this_mac: Machine::new("This Mac"),
+                        linked: Vec::new(),
+                        remembered: None,
                         expires,
                         next_check: tx.clock(),
-                    }),
+                        changes_at: None,
+                    })),
                     tx,
                 );
                 self.poll_activity(tx.clock(), tx);
@@ -289,6 +396,7 @@ impl BoxApp {
         let revoke = (removal == Removal::Disconnect).then(|| connection.grant.clone());
         self.activity.attempt = Arc::new(());
         tx.cancel_wake(TIMER);
+        tx.cancel_wake(VISIBILITY);
         self.activity.pending_removal = Some(removal);
         if revoke.is_some() {
             self.activity.begin_grant_request();
@@ -330,10 +438,16 @@ impl BoxApp {
         let Screen::Connected(connection) = &mut self.activity.screen else {
             return;
         };
+        let view = self.activity.view;
+        let now = tx.unix_ms();
         match read {
             check::Read::Unauthorized => return self.end_connection(Removal::Reconnect, tx),
-            check::Read::Complete(threads) => connection.this_mac.complete(tx.unix_ms(), threads),
-            check::Read::Failed(failure) => connection.this_mac.fail(failure),
+            check::Read::Complete(threads) => {
+                connection.update(view, tx, |c| c.this_mac.complete(now, threads))
+            }
+            check::Read::Failed(failure) => {
+                connection.update(view, tx, |c| c.this_mac.fail(failure))
+            }
         }
         connection.next_check = tx.clock() + 30.;
         tx.wake_at_key(TIMER, connection.next_check.min(connection.expires));
@@ -485,6 +599,10 @@ impl BoxApp {
                 self.end_connection(Removal::Reconnect, tx);
                 return true;
             }
+            let changed = connection.changes_at.is_some_and(|at| tx.unix_ms() >= at);
+            if changed {
+                connection.update(self.activity.view, tx, |_| {});
+            }
             if now >= connection.next_check {
                 connection.next_check = f64::INFINITY;
                 tx.wake_at_key(TIMER, connection.expires);
@@ -497,6 +615,7 @@ impl BoxApp {
                     self.activity_checked(check::Read::Failed(Failure::Unavailable), tx);
                 }
             }
+            return changed;
         }
         false
     }
