@@ -1,5 +1,5 @@
-use super::{http, oauth::Grant};
-use box_core::activity::{Link, Machine, MainThread, Status, Wait};
+use super::{check, http, oauth::Grant};
+use box_core::activity::{Link, Machine, MainThread, PullState, Status, Wait};
 use rune::prefs::Prefs;
 use rune_json::{Value, json, to_vec};
 use rune_sha::{hex_lower, hmac_sha256};
@@ -252,8 +252,31 @@ fn encode(thread: &MainThread) -> Value {
         Status::Idle => "idle",
         Status::Unknown => "unknown",
     };
+    let project = thread.project.as_ref();
+    let icon = project
+        .filter(|p| p.mark.is_some() || p.color.is_some())
+        .map(|p| json!({"kind":"monogram", "text":p.mark.as_deref(), "color":p.color.as_deref()}));
+    let group = thread
+        .group
+        .as_ref()
+        .map(|g| json!({"id":&g.id, "name":&g.name}));
+    let prs = thread
+        .pull_requests
+        .iter()
+        .map(|pr| {
+            let state = match pr.state {
+                PullState::Open => "open",
+                PullState::Merged => "merged",
+                PullState::Closed => "closed",
+                PullState::Unknown => "unknown",
+            };
+            json!({"number":pr.number, "state":state})
+        })
+        .collect::<Vec<_>>();
     json!({
-        "id": &thread.id, "title": &thread.title, "project": thread.project.as_deref(),
+        "id": &thread.id, "title": &thread.title, "project": project.map(|p| p.title.as_str()),
+        "projectIcon": icon, "group":group, "provider":thread.provider,
+        "pullRequests":prs, "subagents":thread.subagents,
         "status":status, "settled":thread.settled, "snoozedUntil": thread.snoozed_until,
         "updated":thread.updated
     })
@@ -283,13 +306,17 @@ fn decode(record: &Value, machine: &str, now: i64) -> Option<Machine> {
         );
         let project = match row.get("project")? {
             Value::Null => None,
-            value => Some(value.as_str()?.to_owned()),
+            value => Some(check::project(value.as_str()?, &row["projectIcon"])),
         };
         threads.push(MainThread {
             machine: machine.to_owned(),
             id: row["id"].as_str().filter(|id| !id.is_empty())?.to_owned(),
             title: row["title"].as_str()?.to_owned(),
             project,
+            group: check::group(&row["group"]),
+            provider: check::provider(&row["provider"]),
+            pull_requests: check::pull_requests(row),
+            subagents: row["subagents"].as_u64().unwrap_or_default() as usize,
             status,
             wait,
             settled: row["settled"].as_bool()?,

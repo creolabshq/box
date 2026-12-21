@@ -110,11 +110,42 @@ pub fn snooze(snoozed: Option<bool>, until: Option<i64>) -> Option<i64> {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct Project {
+    pub title: String,
+    pub mark: Option<String>,
+    pub color: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThreadGroup {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PullState {
+    Open,
+    Merged,
+    Closed,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PullRequest {
+    pub number: u64,
+    pub state: PullState,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct MainThread {
     pub machine: String,
     pub id: String,
     pub title: String,
-    pub project: Option<String>,
+    pub project: Option<Project>,
+    pub group: Option<ThreadGroup>,
+    pub provider: Option<&'static str>,
+    pub pull_requests: Vec<PullRequest>,
+    pub subagents: usize,
     pub status: Status,
     pub wait: Option<Wait>,
     pub settled: bool,
@@ -138,16 +169,21 @@ impl MainThread {
         route
     }
 
-    pub fn visible(&self, now: i64, inactive: Inactive) -> bool {
+    pub fn lane(&self, now: i64, inactive: Inactive) -> Option<Lane> {
         if self.snoozed_until.is_some_and(|until| now < until) {
-            return false;
+            return Some(Lane::Snoozed);
         }
         if self.status.active() {
-            return true;
+            return Some(Lane::Status(self.status));
         }
-        !self.settled
-            && inactive != Inactive::Hide
-            && self.expires(inactive).is_none_or(|at| now < at)
+        if inactive == Inactive::Hide || self.expires(inactive).is_some_and(|at| now >= at) {
+            return None;
+        }
+        Some(if self.settled {
+            Lane::Settled
+        } else {
+            Lane::Status(self.status)
+        })
     }
 
     fn expires(&self, inactive: Inactive) -> Option<i64> {
@@ -159,9 +195,7 @@ impl MainThread {
     }
 
     fn changes(&self, inactive: Inactive) -> impl Iterator<Item = i64> {
-        let leaves = self
-            .expires(inactive)
-            .filter(|_| !self.status.active() && !self.settled);
+        let leaves = self.expires(inactive).filter(|_| !self.status.active());
         [self.snoozed_until.filter(|&until| until < i64::MAX), leaves]
             .into_iter()
             .flatten()
@@ -314,25 +348,68 @@ impl Machine {
 
 #[derive(Clone, Copy)]
 pub struct Card<'a> {
+    pub lane: Lane,
     pub thread: &'a MainThread,
     pub machine_name: &'a str,
+    pub local: bool,
     pub last_known: Option<i64>,
 }
 
+impl<'a> Card<'a> {
+    pub fn group_key(&self) -> Option<(&'a str, &'a str, bool)> {
+        let group = self.thread.group.as_ref()?;
+        Some((&self.thread.machine, &group.id, self.last_known.is_some()))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Lane {
+    Status(Status),
+    Snoozed,
+    Settled,
+}
+
+impl Lane {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Status(Status::InProgress) => "Working",
+            Self::Status(status) => status.label(),
+            Self::Snoozed => "Snoozed",
+            Self::Settled => "Settled",
+        }
+    }
+}
+
 pub struct Column<'a> {
-    pub status: Status,
+    pub lane: Lane,
     pub current: usize,
     pub cards: Vec<Card<'a>>,
 }
 
-pub fn list<'a>(columns: &'a [Column<'a>]) -> impl Iterator<Item = &'a Card<'a>> {
+fn grouped<'a>(cards: impl Iterator<Item = Card<'a>>) -> Vec<Card<'a>> {
+    let mut groups = HashMap::new();
+    let mut rows: Vec<Vec<Card>> = Vec::new();
+    for card in cards {
+        if let Some(key) = card.group_key() {
+            let index = *groups.entry(key).or_insert(rows.len());
+            if index < rows.len() {
+                rows[index].push(card);
+                continue;
+            }
+        }
+        rows.push(vec![card]);
+    }
+    rows.into_iter().flatten().collect()
+}
+
+pub fn list<'a>(columns: &[Column<'a>]) -> Vec<Card<'a>> {
     let current = columns
         .iter()
         .flat_map(|column| &column.cards[..column.current]);
     let last_known = columns
         .iter()
         .flat_map(|column| &column.cards[column.current..]);
-    current.chain(last_known)
+    grouped(current.chain(last_known).copied())
 }
 
 pub fn board<'a>(
@@ -347,35 +424,35 @@ pub fn board<'a>(
                 State::LastKnown(at) => Some(at),
                 _ => None,
             };
-            machine
-                .threads(now)
-                .iter()
-                .filter(move |thread| thread.visible(now, inactive))
-                .map(move |thread| Card {
+            machine.threads(now).iter().filter_map(move |thread| {
+                Some(Card {
+                    lane: thread.lane(now, inactive)?,
                     thread,
                     machine_name: &machine.name,
+                    local: machine.link() == Link::Local,
                     last_known,
                 })
+            })
         })
         .collect();
     cards.sort_by_key(|card| {
         let thread = card.thread;
         let order = (
-            thread.status,
+            card.lane,
             card.last_known.is_some(),
             Reverse(thread.updated),
         );
         (order, &thread.machine, &thread.id)
     });
     cards
-        .chunk_by(|a, b| a.thread.status == b.thread.status)
+        .chunk_by(|a, b| a.lane == b.lane)
         .map(|cards| Column {
-            status: cards[0].thread.status,
+            lane: cards[0].lane,
             current: cards
                 .iter()
                 .filter(|card| card.last_known.is_none())
                 .count(),
-            cards: cards.to_vec(),
+            cards: grouped(cards.iter().copied()),
         })
         .collect()
 }
@@ -415,7 +492,15 @@ mod tests {
             machine: machine.into(),
             id: id.into(),
             title: format!("Title of {id}"),
-            project: Some("Field Guide".into()),
+            project: Some(Project {
+                title: "Field Guide".into(),
+                mark: None,
+                color: None,
+            }),
+            group: None,
+            provider: None,
+            pull_requests: vec![],
+            subagents: 0,
             status,
             wait: None,
             settled: false,
@@ -430,7 +515,7 @@ mod tests {
         machine
     }
 
-    type Layout<'a> = Vec<(Status, usize, Vec<(&'a str, &'a str, bool)>)>;
+    type Layout<'a> = Vec<(Lane, usize, Vec<(&'a str, &'a str, bool)>)>;
 
     fn layout<'a>(columns: &[Column<'a>]) -> Layout<'a> {
         columns
@@ -444,7 +529,7 @@ mod tests {
                         card.last_known.is_some(),
                     )
                 });
-                (column.status, column.current, cards.collect())
+                (column.lane, column.current, cards.collect())
             })
             .collect()
     }
@@ -566,22 +651,21 @@ mod tests {
     }
 
     #[test]
-    fn visibility_applies_snooze_activity_settlement_then_age() {
+    fn active_and_snoozed_threads_stay_visible_while_inactive_threads_obey_the_filter() {
         let edge = NOW - 7 * DAY;
         let choices = [Inactive::Hide, Inactive::default(), Inactive::AlwaysShow];
         let all = [true; 3];
-        let none = [false; 3];
         let recent = [false, true, true];
         let old = [false, false, true];
         for (status, settled, snoozed_until, updated, expected) in [
-            (AwaitingResponse, false, Some(NOW + 1), Some(NOW), none),
-            (Idle, false, Some(NOW + 1), None, none),
+            (AwaitingResponse, false, Some(NOW + 1), Some(NOW), all),
+            (Idle, false, Some(NOW + 1), None, all),
             (AwaitingResponse, true, None, Some(NOW - 30 * DAY), all),
             (InProgress, true, None, Some(NOW - 30 * DAY), all),
             (Waiting, true, None, None, all),
             (AwaitingResponse, false, Some(NOW), Some(edge), all),
-            (Completed, true, None, Some(NOW), none),
-            (Unknown, true, None, None, none),
+            (Completed, true, None, Some(NOW), recent),
+            (Unknown, true, None, None, recent),
             (Failed, false, None, Some(edge + 1), recent),
             (Failed, false, None, Some(edge), old),
             (Unknown, false, None, Some(NOW - 2 * HOUR), recent),
@@ -590,7 +674,7 @@ mod tests {
             (Completed, false, None, Some(NOW + HOUR), recent),
             (Completed, false, Some(NOW), Some(edge + 1), recent),
             (Completed, false, Some(NOW), Some(edge), old),
-            (Completed, false, Some(NOW + 1), Some(edge + 1), none),
+            (Completed, false, Some(NOW + 1), Some(edge + 1), all),
         ] {
             let main = MainThread {
                 settled,
@@ -598,7 +682,7 @@ mod tests {
                 ..thread("this-mac", "trail", status, updated)
             };
             assert_eq!(
-                choices.map(|choice| main.visible(NOW, choice)),
+                choices.map(|choice| main.lane(NOW, choice).is_some()),
                 expected,
                 "{status:?} settled {settled} snoozed {snoozed_until:?} updated {updated:?}"
             );
@@ -626,16 +710,19 @@ mod tests {
         for choice in [Inactive::AlwaysShow, Inactive::ShowFor(NonZeroU64::MAX)] {
             assert_eq!(
                 results(NOW, choice),
-                [(Failed, 1, vec![current, last_known, unknown])]
+                [(Lane::Status(Failed), 1, vec![current, last_known, unknown])]
             );
             assert_eq!(next_change(machines, NOW, choice), Some(NOW + 60_000));
         }
         assert_eq!(
             results(NOW, one_day),
-            [(Failed, 0, vec![last_known, unknown])]
+            [(Lane::Status(Failed), 0, vec![last_known, unknown])]
         );
         assert_eq!(next_change(machines, NOW, one_day), Some(NOW + 1));
-        assert_eq!(results(NOW + 1, one_day), [(Failed, 0, vec![unknown])]);
+        assert_eq!(
+            results(NOW + 1, one_day),
+            [(Lane::Status(Failed), 0, vec![unknown])]
+        );
     }
 
     #[test]
@@ -659,7 +746,7 @@ mod tests {
             if visible {
                 assert_eq!(
                     layout(&columns),
-                    [(status, 1, vec![("this-mac", "trail", false)])]
+                    [(Lane::Status(status), 1, vec![("this-mac", "trail", false)])]
                 );
             } else {
                 assert!(columns.is_empty());
@@ -752,10 +839,18 @@ mod tests {
         assert_eq!(
             layout(&board([&mac, &cedar], NOW, Inactive::default())),
             [
-                (AwaitingResponse, 1, vec![("this-mac", "ask", false)]),
-                (InProgress, 1, vec![("this-mac", "trail", false)]),
                 (
-                    Completed,
+                    Lane::Status(AwaitingResponse),
+                    1,
+                    vec![("this-mac", "ask", false)]
+                ),
+                (
+                    Lane::Status(InProgress),
+                    1,
+                    vec![("this-mac", "trail", false)]
+                ),
+                (
+                    Lane::Status(Completed),
                     7,
                     vec![
                         ("this-mac", "new", false),
@@ -863,7 +958,7 @@ mod tests {
         assert_eq!(
             layout(&columns),
             [(
-                AwaitingResponse,
+                Lane::Status(AwaitingResponse),
                 1,
                 vec![
                     ("this-mac", "oldest", false),
@@ -876,12 +971,16 @@ mod tests {
         cedar.complete(NOW + 2, []);
         assert_eq!(
             layout(&board([&cedar, &mac], NOW + 2, Inactive::default())),
-            [(AwaitingResponse, 1, vec![("this-mac", "oldest", false)])]
+            [(
+                Lane::Status(AwaitingResponse),
+                1,
+                vec![("this-mac", "oldest", false)]
+            )]
         );
     }
 
     #[test]
-    fn last_known_results_still_age_out_and_reappear_when_a_snooze_ends() {
+    fn last_known_results_still_age_out_and_move_when_a_snooze_ends() {
         let choice = Inactive::ShowFor(NonZeroU64::new(2).unwrap());
         let old = thread("cedar", "proof", Completed, Some(NOW - 2 * DAY + HOUR));
         let mut napping = thread("cedar", "nap", Completed, Some(NOW));
@@ -889,25 +988,34 @@ mod tests {
         let cedar = checked(NOW, [old, napping]);
         assert_eq!(
             layout(&board([&cedar], NOW, choice)),
-            [(Completed, 1, vec![("cedar", "proof", false)])]
+            [
+                (Lane::Status(Completed), 1, vec![("cedar", "proof", false)]),
+                (Lane::Snoozed, 1, vec![("cedar", "nap", false)])
+            ]
         );
         assert_eq!(next_change([&cedar], NOW, choice), Some(NOW + 60_000));
         assert_eq!(
             layout(&board([&cedar], NOW + 60_000, choice)),
-            [(Completed, 0, vec![("cedar", "proof", true)])]
+            [
+                (Lane::Status(Completed), 0, vec![("cedar", "proof", true)]),
+                (Lane::Snoozed, 0, vec![("cedar", "nap", true)])
+            ]
         );
         assert_eq!(
             next_change([&cedar], NOW + 60_000, choice),
             Some(NOW + HOUR)
         );
-        assert_eq!(layout(&board([&cedar], NOW + HOUR, choice)), []);
+        assert_eq!(
+            layout(&board([&cedar], NOW + HOUR, choice)),
+            [(Lane::Snoozed, 0, vec![("cedar", "nap", true)])]
+        );
         assert_eq!(
             next_change([&cedar], NOW + HOUR, choice),
             Some(NOW + 2 * HOUR)
         );
         assert_eq!(
             layout(&board([&cedar], NOW + 2 * HOUR, choice)),
-            [(Completed, 0, vec![("cedar", "nap", true)])]
+            [(Lane::Status(Completed), 0, vec![("cedar", "nap", true)])]
         );
         assert_eq!(
             next_change([&cedar], NOW + 2 * HOUR, choice),

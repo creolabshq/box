@@ -65,7 +65,7 @@ fn the_header_filters_all_projects_by_keyboard_without_another_check() {
     press(&mut app, Key::Enter);
     assert_eq!(focused(&app), "Inactive main threads");
     assert_eq!(cards(&app), [ask.as_str()]);
-    assert_eq!(lanes(&app).len(), 1);
+    assert_eq!(lanes(&app).len(), 4);
 
     app.set_system_dark(true);
     click(&mut app, "list");
@@ -83,7 +83,7 @@ fn the_header_filters_all_projects_by_keyboard_without_another_check() {
     assert_eq!(cards(&app), all);
     click(&mut app, "kanban");
     assert_eq!(cards(&app), all);
-    assert_eq!(lanes(&app)[2].0, "Completed, 1 current");
+    assert_eq!(lanes(&app)[5].0, "Completed, 1 current");
     assert!(t3.listener.accept().is_err());
 }
 
@@ -125,12 +125,15 @@ fn last_known_cards_use_the_new_day_limit_and_their_own_clock() {
             ),
         ]),
     );
-    wait(&mut app, |app| (cards(app).len() == 1).then_some(()));
+    wait(&mut app, |app| (cards(app).len() == 3).then_some(()));
+    assert!(app.find_by_role("group", "Snoozed, 2 current").is_ok());
     click(&mut app, "refresh");
     t3.call(&mut app, "dev-grant", "t3_environment_links")
         .request
         .respond(503, "", json!({}));
-    wait(&mut app, |app| app.find_by_role("text", "Last known").ok());
+    wait(&mut app, |app| {
+        app.find_by_role("group", "Snoozed, 0 current").ok()
+    });
 
     click(&mut app, "inactive");
     press(&mut app, Key::Tab);

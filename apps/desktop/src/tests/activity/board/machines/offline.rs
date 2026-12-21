@@ -97,6 +97,72 @@ impl Drop for Installation {
 }
 
 #[test]
+fn groups_and_thread_details_survive_offline_without_saving_links_or_tasks() {
+    let install = Installation::new("grouped-threads");
+    let t3 = T3::new();
+    let mut app = install.connect(&t3);
+    let project = with(
+        project("book", "Field Guide"),
+        json!({"projectIcon":{"kind":"monogram","text":"BK","color":"blue"}}),
+    );
+    let group = json!({"id":"edits","name":"Copy review"});
+    let review = with(
+        thread("proof", "book", "Review the print proof", "running", NOW),
+        json!({
+            "group":group.clone(), "providerInstanceId":"claudeAgent",
+            "pullRequests":[
+                {"number":37, "state":"open", "url":"https://marker.example/37"},
+                {"number":36, "state":"merged", "repository":"marker"}
+            ],
+            "pendingBackgroundTasks":[{"kind":"subagent","description":"marker"}]
+        }),
+    );
+    let edit = with(
+        thread("edit", "book", "Apply corrections", "completed", NOW - DAY),
+        json!({"group":group, "providerInstanceId":"codex", "linkedPullRequest":{"number":35,"url":"marker"}}),
+    );
+    let radio = thread("dial", "book", "Turn the dial", "running", NOW - HOUR);
+    t3.check(
+        &mut app,
+        TOKEN,
+        json!([project]),
+        json!([review, radio, edit]),
+    );
+    wait(&mut app, |app| (cards(app).len() == 3).then_some(()));
+    assert!(cards(&app)[1].starts_with("Turn the dial"));
+    click(&mut app, "list");
+    let order = cards(&app);
+    assert!(order[0].contains("Subagents: 1. PR 37 open. PR 36 merged. Claude"));
+    assert!(order[1].starts_with("Apply corrections"));
+    assert!(order[1].contains("PR 35 status unknown. Codex"));
+    assert!(order[2].starts_with("Turn the dial"));
+    press(&mut app, Key::Down);
+    press(&mut app, Key::Down);
+    assert_eq!(focused(&app), order[1]);
+    assert!(install.disk(DEV).contains("Copy review"));
+    drop(app);
+
+    let reopened = install.launch(DEV, NOW + MINUTE);
+    let expected: Vec<_> = order
+        .iter()
+        .map(|label| format!("Last known {}. {label}", when(NOW)))
+        .collect();
+    assert_eq!(cards(&reopened), expected);
+    let elements = reopened.elements();
+    let count = |s| {
+        elements
+            .iter()
+            .filter(|e| e.text.as_deref() == Some(s))
+            .count()
+    };
+    assert_eq!(count("Copy review"), 1);
+    assert_eq!(count("BK"), 3);
+    assert_eq!(count("Field Guide"), 1);
+    assert_eq!(count("37"), 1);
+    assert_eq!(count("1h"), 1);
+}
+
+#[test]
 fn relaunch_shows_the_last_complete_check_before_discovery_and_ages_threads_offline() {
     let install = Installation::new("reopen");
     let t3 = T3::new();
@@ -123,7 +189,7 @@ fn relaunch_shows_the_last_complete_check_before_discovery_and_ages_threads_offl
     );
     complete(&t3, &mut app, mac, json!([finishing, settled, snoozed]));
     complete(&t3, &mut app, remote, json!([proof(true)]));
-    wait(&mut app, |app| (cards(app).len() == 2).then_some(()));
+    wait(&mut app, |app| (cards(app).len() == 4).then_some(()));
     assert_eq!(
         install.disk(DEV).matches("Review the print proof").count(),
         1
@@ -138,7 +204,10 @@ fn relaunch_shows_the_last_complete_check_before_discovery_and_ages_threads_offl
     assert_eq!(cards(&app), expected);
     assert_eq!(lanes(&app)[0].0, "Awaiting response, 0 current");
     let discovery = t3.call(&mut app, TOKEN, "t3_environment_links");
+    assert!(app.find_by_role("group", "Snoozed, 0 current").is_ok());
+    assert!(app.find_by_role("group", "Settled, 0 current").is_ok());
     click(&mut app, "list");
+    let expected = [expected[0].clone(), expected[3].clone()];
     assert_eq!(cards(&app), expected);
     press(&mut app, Key::Down);
     assert_eq!(focused(&app), expected[0]);
@@ -155,7 +224,7 @@ fn relaunch_shows_the_last_complete_check_before_discovery_and_ages_threads_offl
     assert_eq!(cards(&app)[0], expected[0]);
     assert!(cards(&app)[1].contains("Waiting for another agent"));
     click(&mut app, "kanban");
-    assert_eq!(lanes(&app)[1].0, "Waiting, 0 current");
+    assert_eq!(lanes(&app)[2].0, "Waiting, 0 current");
     for message in messages.try_iter() {
         assert_private(&message);
     }

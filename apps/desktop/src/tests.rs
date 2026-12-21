@@ -7,7 +7,7 @@ mod activity;
 fn open_tool() -> Runtime<BoxApp> {
     let mut app = super::app().headless_runtime((960., 640.), Env::default());
     app.frame(0.);
-    click(&mut app, "base64");
+    click(&mut app, "tools");
     assert!(app.state.input.focused);
     app
 }
@@ -75,14 +75,11 @@ fn the_picker_accepts_only_pasted_mcp_addresses_and_shows_the_server_before_appr
 }
 
 #[test]
-fn agent_activity_opens_from_overview_and_the_rail_without_the_tools_drawer() {
+fn agent_activity_opens_from_the_rail_without_the_tools_drawer() {
     let mut app = super::app().headless_runtime((960., 640.), Env::default());
     app.frame(0.);
     assert!(app.find_by_role("option", "Home").unwrap().item_selected);
-    let overview = app.find_by_role("text", "Overview").unwrap();
-    let activity = app.find_by_role("button", "Agent activity").unwrap();
-    assert!(activity.rect[1] > overview.rect[1]);
-    click(&mut app, "open-activity");
+    click(&mut app, "activity");
     assert!(app.find_by_role("button", "T3 Code").unwrap().focused);
     click(&mut app, "tools");
     app.paste("Field Guide");
@@ -96,7 +93,7 @@ fn agent_activity_opens_from_overview_and_the_rail_without_the_tools_drawer() {
     press(&mut app, Key::Enter);
     assert!(app.find_by_role("button", "T3 Code").unwrap().focused);
     click(&mut app, "home");
-    click(&mut app, "base64");
+    click(&mut app, "tools");
     assert_eq!(app.state.input.text, "Field Guide");
 }
 
@@ -129,7 +126,7 @@ fn arrows_select_in_place_and_activation_returns_to_the_input() {
 }
 
 #[test]
-fn both_tool_rows_report_an_error_that_appears_while_on_home() {
+fn the_drawer_reports_an_error_that_appears_while_on_home() {
     let mut app = open_tool();
     command(&mut app, Key::Command('d'));
     press(&mut app, Key::Text("Zg".into()));
@@ -139,10 +136,11 @@ fn both_tool_rows_report_an_error_that_appears_while_on_home() {
     press(&mut app, Key::Up);
     app.frame(1.);
     assert!(app.take_announcements().is_empty());
-    let status = Some("Contains input with an error");
-    assert_eq!(spoken(&app, "base64").1.as_deref(), status);
     press(&mut app, Key::Down);
-    assert_eq!(spoken(&app, "drawer-base64").1.as_deref(), status);
+    assert_eq!(
+        spoken(&app, "drawer-base64").1.as_deref(),
+        Some("Contains input with an error")
+    );
     let error = view::explain(Error::InvalidPadding);
     assert_eq!(
         app.take_announcements(),
@@ -339,7 +337,8 @@ fn drawer_docks_at_640_and_overlays_only_the_page_at_639() {
     );
     click(&mut app, "toggle-drawer");
     click(&mut app, "home");
-    assert!(app.find("base64").is_some());
+    assert!(app.find_by_role("option", "Home").unwrap().item_selected);
+    assert!(app.find("drawer").is_none());
 }
 
 fn settle(app: &mut Runtime<BoxApp>) {
@@ -483,7 +482,7 @@ fn errors_wait_for_a_typing_pause_but_not_for_a_paste() {
 }
 
 #[test]
-fn home_keeps_the_session_and_shows_its_status() {
+fn home_keeps_the_base64_session() {
     let mut app = open_tool();
     command(&mut app, Key::Command('d'));
     press(&mut app, Key::Text("Zg".into()));
@@ -495,11 +494,7 @@ fn home_keeps_the_session_and_shows_its_status() {
     click(&mut app, "home");
     app.frame(1.);
     assert!(app.take_announcements().is_empty());
-    assert_eq!(
-        spoken(&app, "base64").1.as_deref(),
-        Some("Contains input with an error")
-    );
-    click(&mut app, "base64");
+    click(&mut app, "tools");
     assert_eq!(app.state.input.text, "Zg");
     assert_eq!((app.state.input.anchor, app.state.input.focus), caret);
     assert_eq!(app.state.direction, Direction::Decode);
@@ -511,15 +506,14 @@ fn home_keeps_the_session_and_shows_its_status() {
         [(padding.into(), LiveRegion::Assertive)]
     );
     click(&mut app, "home");
-    click(&mut app, "base64");
+    click(&mut app, "tools");
     assert!(app.take_announcements().is_empty());
 
     press(&mut app, Key::End);
     press(&mut app, Key::Text("==".into()));
     settle(&mut app);
     click(&mut app, "home");
-    assert_eq!(spoken(&app, "base64").1.as_deref(), Some("Contains input"));
-    click(&mut app, "base64");
+    click(&mut app, "tools");
     assert_eq!(app.state.result.text, "f");
 }
 

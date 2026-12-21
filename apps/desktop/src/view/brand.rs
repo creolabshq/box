@@ -16,12 +16,3 @@ pub fn mark(dark: bool) -> El {
         .pixels(if dark { &DARK } else { &LIGHT })
         .a11y_hidden()
 }
-
-pub fn wordmark(dark: bool) -> El {
-    static LIGHT: LazyLock<Pixels> = LazyLock::new(|| raster(resource!("brand/box.svg"), 128));
-    static DARK: LazyLock<Pixels> = LazyLock::new(|| raster(resource!("brand/box-dark.svg"), 128));
-    el().w(128.)
-        .pixels(if dark { &DARK } else { &LIGHT })
-        .role("text")
-        .label("Box")
-}

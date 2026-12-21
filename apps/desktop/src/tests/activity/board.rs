@@ -312,8 +312,10 @@ fn the_board_shows_each_main_thread_on_this_mac_once_in_status_order() {
             .collect::<Vec<_>>(),
         [
             "Awaiting response, 1 current",
-            "In progress, 1 current",
+            "Working, 1 current",
             "Waiting, 2 current",
+            "Snoozed, 1 current",
+            "Settled, 1 current",
             "Failed, 1 current",
             "Completed, 2 current",
             "Idle, 1 current",
@@ -342,6 +344,18 @@ fn the_board_shows_each_main_thread_on_this_mac_once_in_status_order() {
             format!(
                 "Hold the frequency. Waiting. Reason unknown. Pocket Radio, This Mac. Last activity {}. Open in T3 Code",
                 when(NOW - HOUR)
+            ),
+            card(
+                "Approve the cover",
+                &format!("Snoozed until {}. Awaiting response", when(NOW + HOUR)),
+                "Almanac",
+                Some(NOW - HOUR)
+            ),
+            card(
+                "Archive the proofs",
+                "Settled. Completed",
+                "Almanac",
+                Some(NOW - HOUR)
             ),
             card("Sort the glossary", "Failed", "Almanac", None),
             card("Print the atlas", "Completed", "Almanac", Some(NOW - HOUR)),
@@ -694,7 +708,9 @@ fn cards_and_rows_are_reachable_by_keyboard_in_both_appearances_and_widths() {
     wait(&mut app, |app| (cards(app).len() == 4).then_some(()));
     let order = cards(&app);
     let side_by_side = lanes(&app);
-    assert!(side_by_side.windows(2).all(|pair| {
+    assert_eq!(side_by_side[3].0, "Snoozed, 0 current");
+    assert_eq!(side_by_side[4].0, "Settled, 0 current");
+    assert!(side_by_side[..3].windows(2).all(|pair| {
         let ([x1, y1, ..], [x2, y2, ..]) = (pair[0].1, pair[1].1);
         x2 > x1 && y1 == y2
     }));
@@ -761,15 +777,25 @@ fn cards_and_rows_are_reachable_by_keyboard_in_both_appearances_and_widths() {
                     "Kanban",
                     "List",
                     "Awaiting response",
-                    "In progress",
+                    if view == "Kanban" {
+                        "Working"
+                    } else {
+                        "In progress"
+                    },
                     "Waiting",
                     "Direct link unavailable",
                 ] {
                     assert!(rect(label)[2] > 0.);
                 }
-                if view == "List" && width == 460. {
-                    assert!(rect("Almanac · This Mac")[1] > rect("Review the print proof")[1]);
-                }
+                let title = rect("Review the print proof");
+                assert!(rect("Almanac")[1] < title[1]);
+                assert_eq!(rect("2m")[1], rect("Almanac")[1]);
+                let card = app.find_by_role("button", &order[0]).unwrap().rect;
+                assert!(elements.iter().any(|e| {
+                    e.text.as_deref() == Some("This Mac")
+                        && e.rect[1] > title[1]
+                        && e.rect[1] < card[1] + card[3]
+                }));
                 let manage = app.find("manage").unwrap();
                 app.focus_by_role("button", "Manage connection");
                 app.frame(0.);

@@ -5,7 +5,8 @@ use super::{
     oauth::{self, Grant},
 };
 use box_core::activity::{
-    Card, Failure, Inactive, Link, Machine, MainThread, State, Status, board, list, next_change,
+    Card, Column, Failure, Inactive, Lane, Link, Machine, MainThread, State, Status, board, list,
+    next_change,
 };
 use rune::{AppHandle, Tx, WakeKey};
 use std::{
@@ -128,7 +129,7 @@ impl Source {
 #[derive(PartialEq)]
 struct Entry {
     key: String,
-    status: Status,
+    lane: Lane,
     last_known: bool,
 }
 
@@ -224,19 +225,51 @@ impl Connection {
         self.sources.iter().map(|source| &source.machine)
     }
 
+    pub fn columns(&self, view: View, now: i64, inactive: Inactive) -> Vec<Column<'_>> {
+        let mut columns = board(self.machines(), now, inactive);
+        if view == View::List {
+            columns.retain(|column| view.includes(column.lane));
+            return columns;
+        }
+        for lane in [
+            Lane::Status(Status::InProgress),
+            Lane::Snoozed,
+            Lane::Settled,
+        ] {
+            if !columns.iter().any(|column| column.lane == lane) {
+                columns.push(Column {
+                    lane,
+                    current: 0,
+                    cards: Vec::new(),
+                });
+            }
+        }
+        columns.sort_by_key(|column| match column.lane {
+            Lane::Status(Status::AwaitingResponse) => 0,
+            Lane::Status(Status::InProgress) => 1,
+            Lane::Status(Status::Waiting) => 2,
+            Lane::Snoozed => 3,
+            Lane::Settled => 4,
+            _ => 5,
+        });
+        columns
+    }
+
     pub(super) fn thread(
         &self,
         machine: &str,
         id: &str,
         now: i64,
         inactive: Inactive,
+        view: View,
     ) -> Option<(&str, &MainThread)> {
         let source = self.sources.iter().find(|s| s.id == machine)?;
-        let thread = source
-            .machine
-            .threads(now)
-            .iter()
-            .find(|thread| thread.id == id && thread.visible(now, inactive))?;
+        let thread = source.machine.threads(now).iter().find(|thread| {
+            thread.id == id
+                && thread
+                    .lane(now, inactive)
+                    .is_some_and(|lane| view.includes(lane))
+        })?;
         Some((&source.machine.name, thread))
     }
 
@@ -254,10 +287,10 @@ impl Connection {
     }
 
     fn order(&self, view: View, at: i64, inactive: Inactive) -> Vec<Entry> {
-        let columns = board(self.machines(), at, inactive);
+        let columns = self.columns(view, at, inactive);
         let entry = |card: &Card| Entry {
             key: entry_key(card.thread),
-            status: card.thread.status,
+            lane: card.lane,
             last_known: card.last_known.is_some(),
         };
         match view {
@@ -266,7 +299,7 @@ impl Connection {
                 .flat_map(|column| &column.cards)
                 .map(entry)
                 .collect(),
-            View::List => list(&columns).map(entry).collect(),
+            View::List => list(&columns).iter().map(entry).collect(),
         }
     }
 
@@ -303,7 +336,7 @@ impl Connection {
         }
         self.save_changes(now);
         if let Some((machine, id)) = &self.rejected
-            && self.thread(machine, id, now, inactive).is_none()
+            && self.thread(machine, id, now, inactive, view).is_none()
         {
             self.rejected = None;
         }

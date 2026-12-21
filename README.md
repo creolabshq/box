@@ -20,7 +20,7 @@ installed version. You can also open Box directly from the disk image.
 ## Connect to T3 Code
 
 1. In T3 Code on this Mac, open **Settings → Sharing & access** and copy the MCP URL.
-2. In Box, open **Agent activity** from Home or the left rail. Choose
+2. In Box, open **Agent activity** from the left rail. Choose
    **T3 Code** and **Paste MCP URL**. Check that the server belongs to this Mac.
 3. Select **Continue in T3 Code** and approve access in your browser.
    **Read only** is sufficient. You can keep using Base64 during approval.
@@ -43,14 +43,27 @@ the first available thread. Use Up and Down to move through threads and
 Left and Right to move between adjacent columns. Escape dismisses a launch
 error or returns focus to the switch.
 
-**Awaiting response** comes first. Each card or row shows the title,
-project, machine, any wait reason and the main thread’s last activity.
-Box hides snoozed main threads until the snooze ends. Requests, work in
-progress and waits then take priority over age and settlement. Box hides
-settled inactive main threads and all subagents.
+**Awaiting response** comes first. Each row shows the project above the
+thread title and the machine below it. The last line also shows the agent
+provider, active subagent count and linked pull requests when available.
+For more than two pull requests, **+N** shows the total.
+
+List keeps threads in the same T3 Code group together under a shared
+heading. Kanban does this within each status column. Grouped threads use
+the project icon beside the title. Hover over a thread for the full title,
+project, status, exact activity time and pull request details.
+
+Kanban keeps **Working**, **Snoozed** and **Settled** visible even when
+empty. Working shows queued and running threads. Snoozed shows the wake
+time when available. When the snooze ends, Box moves the thread to its
+current status or filters it out, even offline. Settled contains inactive
+threads marked as settled in T3 Code. List omits snoozed and settled
+threads. Requests, work in progress and waits take priority over settlement
+and age. Both views exclude subagents.
 
 Use **Inactive main threads** beside **Refresh** to choose **Hide**,
-**Show for** or **Always show** for the remaining threads in both views.
+**Show for** or **Always show** for inactive threads in both views,
+including Settled. The filter leaves Snoozed visible until the wake time.
 For **Show for**, enter a whole number of days starting at 1. The default
 is 7 days. Each day is 24 hours from the main thread’s last activity, even
 offline. Threads with an **Unknown** time stay visible under this limit.
@@ -67,7 +80,7 @@ machines, it keeps checking this Mac and marks earlier remote results
 Box only lists machines, projects and threads. It does not read messages.
 
 Box saves the last complete check for each machine on this Mac. The saved
-details include project and thread titles, which can contain prompt text.
+details include project, group and thread titles, which can contain prompt text.
 Box and Box Dev keep separate results. When you reopen Box, each machine
 starts at **Last known** until its first complete check, even if you just
 quit. You can still open its threads while the grant and any machine link
@@ -182,7 +195,7 @@ The first build downloads the Rust toolchain and the locked dependencies.
 The resulting app needs only macOS. It uses a local ad hoc signature and the
 bundle ID `com.joancaron.box.dev`, separate from Box (`com.joancaron.box`).
 
-On Home, choose **Base64** or click **Tools**. Type or paste into **Text**.
+Click **Tools** in the left rail to open Base64. Type or paste into **Text**.
 Use **Copy result** or ⌘↩ to copy the full result. You can also select
 text in either field and press ⌘C. To decode, choose **Decode** or press
 ⌘D, then paste the Base64. The input stays when you change direction.

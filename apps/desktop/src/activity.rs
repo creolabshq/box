@@ -8,7 +8,7 @@ mod schedule;
 mod store;
 
 use crate::{BoxApp, Page};
-use box_core::activity::MainThread;
+use box_core::activity::{Lane, MainThread};
 use inactive::InactiveThreads;
 pub use launch::Launcher;
 use results::{Results, Saved};
@@ -83,6 +83,10 @@ pub enum View {
 }
 
 impl View {
+    fn includes(self, lane: Lane) -> bool {
+        self == Self::Kanban || matches!(lane, Lane::Status(_))
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Kanban => "Kanban",
@@ -201,6 +205,21 @@ impl Activity {
         let target = tx
             .focused()
             .filter(|_| tx.focus_within("main-threads"))
+            .filter(|key| {
+                let Screen::Connected(connection) = &self.screen else {
+                    return false;
+                };
+                let now = tx.unix_ms();
+                connection
+                    .machines()
+                    .flat_map(|m| m.threads(now))
+                    .any(|thread| {
+                        thread
+                            .lane(now, self.inactive.filter)
+                            .is_some_and(|lane| view.includes(lane))
+                            && entry_key(thread) == *key
+                    })
+            })
             .unwrap_or(view.key())
             .to_owned();
         tx.focus(&target, tx.focus_visible());
@@ -451,9 +470,13 @@ impl BoxApp {
         if !connection.direct_link {
             return;
         }
-        let Some((label, thread)) =
-            connection.thread(machine, id, tx.unix_ms(), self.activity.inactive.filter)
-        else {
+        let Some((label, thread)) = connection.thread(
+            machine,
+            id,
+            tx.unix_ms(),
+            self.activity.inactive.filter,
+            self.activity.view,
+        ) else {
             return;
         };
         connection.rejected = if verified && self.activity.launcher.open(&thread.route()) {

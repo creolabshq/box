@@ -2,13 +2,12 @@
 
 The tray brings work into one inbox. The orange dot marks a decision waiting for you.
 
-Use the mark in the navigation rail ([light](box-mark.svg), [dark](box-mark-dark.svg))
-and the full logo on Home ([light](box.svg), [dark](box-dark.svg)). Keep the dot clear
-of the tray and let the background show through the gap.
+Use the mark in the navigation rail ([light](box-mark.svg), [dark](box-mark-dark.svg)).
+Keep the dot clear of the tray and let the background show through the gap.
 
 For one-color use, choose the [black mark](box-mark-black.svg) or the
-[white mark](box-mark-white.svg). The full logo also comes in
-[black](box-black.svg) and [white](box-white.svg).
+[white mark](box-mark-white.svg). The full logo comes in [light](box.svg),
+[dark](box-dark.svg), [black](box-black.svg) and [white](box-white.svg).
 
 | Role | Light | Dark |
 | --- | --- | --- |

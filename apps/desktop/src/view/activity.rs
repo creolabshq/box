@@ -1,17 +1,16 @@
+mod thread;
+
 use super::{button, icons, segment, segments, theme::TITLE};
 use crate::{
     BoxApp,
     activity::{Activity, Connection, Screen, Server, View, entry_key},
 };
-use box_core::activity::{Card, Column, Inactive, MainThread, State, board, list};
+use box_core::activity::{Card, Column, Inactive, Lane, MainThread, State, Status, list};
 use rune::{
     Cx, El, FocusGroupAxis, Key, KeyEvent, LiveRegion, LocalTime, Mods, ScrollSpec, Tx, col, el,
     icon, row, text,
 };
 use rune_kit::{Kit, Placement, Popover, TextInput};
-
-const OPEN: &str = "Open in T3 Code";
-const UNAVAILABLE: &str = "Direct link unavailable";
 
 pub fn switch(view: View, k: &Kit) -> El {
     segments(k, "View")
@@ -305,50 +304,52 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
         }))
         .child(el().grow(1.))
         .child(action(k, "manage", "Manage connection", false).on_press(BoxApp::manage_connection));
-    let columns = board(connection.machines(), now, activity.inactive.filter);
-    let content = if columns.is_empty() {
-        let empty = (!connection.links_unavailable
-            && connection.machines().all(|machine| {
-                matches!(machine.state(now), State::Checked(_) | State::LinkExpired)
-            }))
-        .then(|| {
-            text("No matching activity")
-                .font(k.ty.body)
-                .color(c.text_muted)
-        });
-        col().w_full().padding(16.).children(empty)
-    } else {
-        let entries = match activity.view {
-            View::Kanban => kanban(&columns, connection, k, cx),
-            View::List => entries(
-                col().gap(6.),
-                list(&columns),
-                connection,
-                k,
-                View::List,
-                cx.window_width() < super::DOCK_AT,
-            ),
-        };
-        entries
-            .key("main-threads")
-            .w_full()
-            .padding(14.)
-            .role("group")
-            .label("Main threads")
-            .focus_group()
-            .focus_group_axis(FocusGroupAxis::Vertical)
-            .focus_group_wrap(false)
-            .focus_group_active(connection.remembered.as_deref().unwrap_or_default())
-            .on_key(|app: &mut BoxApp, event: &KeyEvent, tx: &mut Tx| {
-                if event.mods == Mods::NONE && event.key == Key::Escape {
-                    if !app.dismiss_rejection(tx) {
-                        tx.focus(app.activity.view.key(), true);
+    let columns = connection.columns(activity.view, now, activity.inactive.filter);
+    let empty = (columns.iter().all(|column| column.cards.is_empty())
+        && !connection.links_unavailable
+        && connection
+            .machines()
+            .all(|machine| matches!(machine.state(now), State::Checked(_) | State::LinkExpired)))
+    .then(|| {
+        text("No matching activity")
+            .font(k.ty.body)
+            .color(c.text_muted)
+    });
+    let content = col()
+        .w_full()
+        .children(empty.map(|notice| notice.px(16.).pt(12.)))
+        .children((!columns.is_empty()).then(|| {
+            let entries = match activity.view {
+                View::Kanban => kanban(&columns, connection, k, cx),
+                View::List => entries(
+                    col().gap(2.),
+                    &list(&columns),
+                    connection,
+                    k,
+                    View::List,
+                    now,
+                ),
+            };
+            entries
+                .key("main-threads")
+                .w_full()
+                .padding(14.)
+                .role("group")
+                .label("Main threads")
+                .focus_group()
+                .focus_group_axis(FocusGroupAxis::Vertical)
+                .focus_group_wrap(false)
+                .focus_group_active(connection.remembered.as_deref().unwrap_or_default())
+                .on_key(|app: &mut BoxApp, event: &KeyEvent, tx: &mut Tx| {
+                    if event.mods == Mods::NONE && event.key == Key::Escape {
+                        if !app.dismiss_rejection(tx) {
+                            tx.focus(app.activity.view.key(), true);
+                        }
+                        return true;
                     }
-                    return true;
-                }
-                false
-            })
-    };
+                    false
+                })
+        }));
     let header = col()
         .w_full()
         .max_h_frac(0.5)
@@ -390,8 +391,9 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
 fn kanban(columns: &[Column], connection: &Connection, k: &Kit, cx: &Cx<BoxApp>) -> El {
     let lanes: Vec<_> = columns
         .iter()
+        .filter(|column| !column.cards.is_empty())
         .map(|column| {
-            let top = cx.layout_with(column.status.label(), |rect| rect[1]);
+            let top = cx.layout_with(column.lane.label(), |rect| rect[1]);
             let keys: Vec<_> = column
                 .cards
                 .iter()
@@ -400,9 +402,13 @@ fn kanban(columns: &[Column], connection: &Connection, k: &Kit, cx: &Cx<BoxApp>)
             (top, keys)
         })
         .collect();
-    el().auto_fit_columns(184.)
+    el().auto_fit_columns(238.)
         .gap(10.)
-        .children(columns.iter().map(|column| lane(column, connection, k)))
+        .children(
+            columns
+                .iter()
+                .map(|column| lane(column, connection, k, cx.unix_ms())),
+        )
         .on_key_preview(move |_: &mut BoxApp, event: &KeyEvent, tx: &mut Tx| {
             let step = match (&event.key, event.mods) {
                 (Key::Left, Mods::NONE) => -1,
@@ -425,17 +431,24 @@ fn kanban(columns: &[Column], connection: &Connection, k: &Kit, cx: &Cx<BoxApp>)
         })
 }
 
-fn lane(column: &Column, connection: &Connection, k: &Kit) -> El {
+fn lane(column: &Column, connection: &Connection, k: &Kit, now: i64) -> El {
     let c = &k.c;
-    let status = column.status.label();
+    let status = column.lane.label();
     let current = column.current;
+    let symbol = match column.lane {
+        Lane::Status(Status::InProgress) => Some((&icons::PENDING, c.info.fg)),
+        Lane::Snoozed => Some((&icons::CLOCK, c.warning.fg)),
+        Lane::Settled => Some((&icons::DONE, c.success.fg)),
+        _ => None,
+    };
     let heading = row()
         .w_full()
         .pt(12.)
-        .pb(1.)
+        .pb(6.)
         .px(3.)
         .gap(6.)
         .center_y()
+        .children(symbol.map(|(glyph, color)| icon(glyph, 15.).color(color)))
         .child(text(status).font(TITLE).color(c.text_base))
         .child(el().grow(1.))
         .child(
@@ -451,48 +464,56 @@ fn lane(column: &Column, connection: &Connection, k: &Kit) -> El {
         .w_full()
         .px(8.)
         .pb(8.)
-        .gap(8.)
+        .gap(2.)
         .radius(k.radius.lg)
         .fill(c.bg_button_neutral)
         .child(heading);
-    entries(lane, &column.cards, connection, k, View::Kanban, false)
+    entries(lane, &column.cards, connection, k, View::Kanban, now)
 }
 
-fn entries<'a>(
+fn entries(
     mut group: El,
-    cards: impl IntoIterator<Item = &'a Card<'a>>,
+    cards: &[Card],
     connection: &Connection,
     k: &Kit,
     view: View,
-    compact: bool,
+    now: i64,
 ) -> El {
     let mut divided = false;
-    for card in cards {
-        if card.last_known.is_some() && !divided {
+    for rows in cards.chunk_by(|a, b| a.group_key().is_some() && a.group_key() == b.group_key()) {
+        if rows[0].last_known.is_some() && !divided {
             divided = true;
             group = group.child(
                 text("Last known")
+                    .key(format!("last-known-{}", entry_key(rows[0].thread)))
                     .px(3.)
                     .pt(6.)
                     .font(k.ty.small_medium)
                     .color(k.c.text_muted),
             );
         }
-        group = group.child(entry(card, connection.direct_link, k, view, compact));
-        let thread = card.thread;
-        if connection
-            .rejected
-            .as_ref()
-            .is_some_and(|(machine, id)| *machine == thread.machine && *id == thread.id)
-        {
-            group = group.child(
-                text(rejection(card.machine_name, thread))
-                    .w_full()
-                    .wrap()
-                    .px(3.)
-                    .font(k.ty.small)
-                    .color(k.c.danger.fg),
-            );
+        if let Some(section) = &rows[0].thread.group {
+            group = group.child(thread::heading(&section.name, rows, k));
+        }
+        for (index, card) in rows.iter().enumerate() {
+            let last = index + 1 == rows.len();
+            group = group.child(thread::entry(card, connection, k, view, now, last));
+            let thread = card.thread;
+            if connection
+                .rejected
+                .as_ref()
+                .is_some_and(|(machine, id)| *machine == thread.machine && *id == thread.id)
+            {
+                group = group.child(
+                    text(rejection(card.machine_name, thread))
+                        .key(format!("rejected-{}", entry_key(thread)))
+                        .w_full()
+                        .wrap()
+                        .px(3.)
+                        .font(k.ty.small)
+                        .color(k.c.danger.fg),
+                );
+            }
         }
     }
     group
@@ -507,107 +528,10 @@ pub fn rejection(machine: &str, thread: &MainThread) -> String {
 }
 
 fn project(thread: &MainThread) -> &str {
-    thread.project.as_deref().unwrap_or("Unknown project")
-}
-
-fn entry(card: &Card, direct_link: bool, k: &Kit, view: View, compact: bool) -> El {
-    let c = &k.c;
-    let thread = card.thread;
-    let machine = card.machine_name;
-    let project = project(thread);
-    let action = if direct_link { OPEN } else { UNAVAILABLE };
-    let activity = thread.updated.map_or("Unknown".to_owned(), when);
-    let mut name = Vec::new();
-    name.extend(card.last_known.map(|at| format!("Last known {}", when(at))));
-    name.push(thread.title.clone());
-    name.push(thread.status.label().to_owned());
-    name.extend(thread.wait.map(|wait| wait.label().to_owned()));
-    name.push(format!("{project}, {machine}"));
-    name.push(format!("Last activity {activity}"));
-    name.push(action.to_owned());
-    let small = |value: &str| text(value).font(k.ty.small).color(c.text_muted);
-    let title = text(&thread.title)
-        .w_full()
-        .wrap_anywhere()
-        .font(k.ty.body_medium)
-        .color(c.text_base);
-    let wait = thread.wait.map(|wait| small(wait.label()).w_full().wrap());
-    let unavailable = (!direct_link).then(|| small(UNAVAILABLE).w_full().wrap());
-    let content = match view {
-        View::Kanban => col()
-            .w_full()
-            .gap(4.)
-            .child(small(project).wrap_anywhere().w_full())
-            .child(title)
-            .children(wait)
-            .child(
-                row()
-                    .w_full()
-                    .flex_wrap()
-                    .gap(8.)
-                    .child(small(machine).wrap_anywhere())
-                    .child(el().grow(1.))
-                    .child(small(&activity)),
-            )
-            .children(unavailable),
-        View::List => {
-            let details = col()
-                .min_w(0.)
-                .child(title)
-                .child(
-                    small(&format!("{project} · {machine}"))
-                        .w_full()
-                        .wrap_anywhere(),
-                )
-                .children(wait);
-            let status = text(thread.status.label())
-                .font(k.ty.text_small_medium)
-                .color(c.text_base);
-            if compact {
-                col()
-                    .w_full()
-                    .child(details.w_full())
-                    .child(
-                        row()
-                            .w_full()
-                            .center_y()
-                            .child(status)
-                            .child(el().grow(1.))
-                            .child(small(&activity)),
-                    )
-                    .children(unavailable)
-            } else {
-                row()
-                    .w_full()
-                    .gap(12.)
-                    .center_y()
-                    .child(details.grow(1.))
-                    .child(col().w(140.).child(status).children(unavailable))
-                    .child(small(&activity))
-            }
-        }
-    };
-    let key = entry_key(thread);
-    let (machine, id) = (thread.machine.clone(), thread.id.clone());
-    button(k, &key, name.join(". "))
-        .on_press(move |app: &mut BoxApp, tx: &mut Tx| {
-            tx.focus(&key, tx.focus_visible());
-            app.open_thread(&machine, &id, tx);
-        })
-        .on_focus_change(|app: &mut BoxApp, focused, tx: &mut Tx| {
-            if focused && let Screen::Connected(connection) = &mut app.activity.screen {
-                connection.remembered = tx.focused().map(str::to_owned);
-            }
-        })
-        .w_full()
-        .padding(if view == View::Kanban { 12. } else { 8. })
-        .border(1., c.border_muted)
-        .fill(if card.last_known.is_some() {
-            c.page
-        } else {
-            c.bg_base
-        })
-        .child(content.a11y_hidden())
+    thread
+        .project
+        .as_ref()
+        .map_or("Unknown project", |p| &p.title)
 }
 
 fn when(at: i64) -> String {

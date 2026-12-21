@@ -8,8 +8,8 @@ pub use activity::rejection;
 use box_core::base64::{Direction, Error};
 use rune::edit::TextSubstitutions;
 use rune::{
-    Color, ColorScheme, Cx, El, FocusGroupAxis, Icon, LiveRegion, ScrollSpec, Shadow, TextStyle,
-    Tx, col, el, icon, row, text, text_input,
+    Color, ColorScheme, Cx, El, FocusGroupAxis, Icon, LiveRegion, ScrollSpec, Shadow, Tx, col, el,
+    icon, row, text, text_input,
 };
 use rune_kit::Kit;
 use theme::{FOCUS, TITLE};
@@ -82,14 +82,6 @@ pub fn window(app: &BoxApp, cx: &mut Cx<BoxApp>) -> El {
     let top = cx.full_screen_top_inset();
     let inset = (cx.titlebar_inset() - RAIL).max(0.);
     let docked = app.page == Page::Base64 && width >= DOCK_AT && !app.drawer_collapsed;
-    // Leave room for both direction segments when the drawer takes part of the header.
-    let compact = width < DOCK_AT || (docked && width < DOCK_AT + DRAWER);
-    let content = match app.page {
-        Page::Home => home(app, k).key("home-page"),
-        Page::Base64 => editor(app, k).key("editor"),
-        Page::Activity => activity::page(&app.activity, k, cx),
-    };
-    let mut overlays = Vec::new();
     let mut window = row()
         .key("window")
         .w_full()
@@ -102,18 +94,24 @@ pub fn window(app: &BoxApp, cx: &mut Cx<BoxApp>) -> El {
     if docked {
         window = window.child(drawer(app, k, inset));
     }
-    window = window
-        .child(el().w(1.).h_full().fill(c.border_muted))
-        .child(
-            col()
-                .key("page")
-                .grow(1.)
-                .min_w(0.)
-                .h_full()
-                .child(header(app, k, compact, docked, inset, &mut overlays))
-                .child(el().h(1.).w_full().fill(c.border_muted))
-                .child(content),
-        );
+    window = window.child(el().w(1.).h_full().fill(c.border_muted));
+    let (title, content) = match app.page {
+        Page::Home => return window.child(el().key("home-page").grow(1.).h(HEADER).window_drag()),
+        Page::Base64 => ("Base64", editor(app, k).key("editor")),
+        Page::Activity => ("Agent activity", activity::page(&app.activity, k, cx)),
+    };
+    let mut overlays = Vec::new();
+    let compact = width < DOCK_AT || (docked && width < DOCK_AT + DRAWER);
+    window = window.child(
+        col()
+            .key("page")
+            .grow(1.)
+            .min_w(0.)
+            .h_full()
+            .child(header(app, k, title, compact, docked, inset, &mut overlays))
+            .child(el().h(1.).w_full().fill(c.border_muted))
+            .child(content),
+    );
     if width < DOCK_AT
         && let Some(trigger) = &app.overlay_return
     {
@@ -305,17 +303,13 @@ fn with_status(row: El, app: &BoxApp, k: &Kit) -> El {
 fn header(
     app: &BoxApp,
     k: &Kit,
+    title: &'static str,
     compact: bool,
     docked: bool,
     inset: f32,
     overlays: &mut Vec<El>,
 ) -> El {
     let c = &k.c;
-    let title = match app.page {
-        Page::Home => "Home",
-        Page::Base64 => "Base64",
-        Page::Activity => "Agent activity",
-    };
     let bar = row()
         .w_full()
         .h(HEADER - 1.)
@@ -451,121 +445,6 @@ fn segments(k: &Kit, label: &'static str) -> El {
         .gap(2.)
         .radius(k.radius.md)
         .fill(k.c.bg_button_neutral)
-}
-
-fn home(app: &BoxApp, k: &Kit) -> El {
-    let c = &k.c;
-    let launch = |key, title: &'static str, subtitle: &'static str, glyph: &'static Icon| {
-        button(k, key, title)
-            .w_full()
-            .radius(k.radius.lg)
-            .px(12.)
-            .py(10.)
-            .border(1., c.border_muted)
-            .gap(12.)
-            .child(
-                el().size(32., 32.)
-                    .center()
-                    .fill(c.surface_weak)
-                    .radius(k.radius.md)
-                    .child(icon(glyph, 16.).color(c.icon_accent)),
-            )
-            .child(
-                col()
-                    .grow(1.)
-                    .child(
-                        text(title)
-                            .font(TextStyle::new(14., 700.).lh(20.))
-                            .color(c.text_base),
-                    )
-                    .child(text(subtitle).wrap().font(k.ty.small).color(c.text_muted)),
-            )
-    };
-    let tool = launch(
-        "base64",
-        "Base64",
-        "Convert text to Base64 and back",
-        &icons::BINARY,
-    )
-    .on_press(BoxApp::open_base64);
-    let activity = launch(
-        "open-activity",
-        "Agent activity",
-        "Connect to T3 Code",
-        &icons::PULSE,
-    )
-    .on_press(BoxApp::open_activity);
-    let arrow = || icon(&icons::ARROW, 16.).color(c.text_muted);
-    let section = |name| {
-        text(name)
-            .font(k.ty.small_medium)
-            .color(c.text_muted)
-            .pt(14.)
-            .pb(2.)
-    };
-    let command = || icon(&icons::COMMAND, 13.).color(c.text_base);
-    let key = |name| text(name).font(k.ty.text_small_medium).color(c.text_base);
-    let shortcut = |name, keys: El, action| {
-        row()
-            .gap(16.)
-            .child(
-                row()
-                    .w(64.)
-                    .center_y()
-                    .gap(2.)
-                    .role("text")
-                    .label(name)
-                    .child(command())
-                    .child(keys.a11y_hidden()),
-            )
-            .child(text(action).font(k.ty.text_small).color(c.text_muted))
-    };
-    let intro = col()
-        .w_full()
-        .max_w(520.)
-        .px(24.)
-        .gap(8.)
-        .child(brand::wordmark(k.dark))
-        .child(
-            text("Everyday tools, one click away.")
-                .font(k.ty.body)
-                .color(c.text_muted),
-        )
-        .child(section("Overview"))
-        .child(activity.child(arrow()))
-        .child(section("Tools"))
-        .child(with_status(tool, app, k).child(arrow()))
-        .child(section("Shortcuts"))
-        .child(
-            col()
-                .gap(4.)
-                .child(shortcut(
-                    "Command B",
-                    key("B"),
-                    "Show or hide the Tools drawer",
-                ))
-                .child(shortcut(
-                    "Command E or Command D",
-                    row()
-                        .center_y()
-                        .gap(2.)
-                        .child(key("E /"))
-                        .child(command())
-                        .child(key("D")),
-                    "Encode or decode",
-                ))
-                .child(shortcut(
-                    "Command Return",
-                    icon(&icons::RETURN, 13.).color(c.text_base),
-                    "Copy the result",
-                )),
-        );
-    col()
-        .grow(1.)
-        .min_h(0.)
-        .w_full()
-        .scroll(ScrollSpec::default())
-        .child(col().w_full().min_h_frac(1.).py(20.).center().child(intro))
 }
 
 fn editor(app: &BoxApp, k: &Kit) -> El {

@@ -21,7 +21,7 @@ fn switching_views_keeps_the_results_and_the_next_check() {
     let entries = cards(&app);
     app.find_by_role("button", &entries[0]).unwrap();
     click(&mut app, "home");
-    click(&mut app, "open-activity");
+    click(&mut app, "activity");
     assert_view(&app, "Kanban");
     assert_eq!(focused(&app), "Kanban");
     app.frame(15.);
@@ -40,7 +40,7 @@ fn switching_views_keeps_the_results_and_the_next_check() {
     assert_eq!(focused(&app), "List");
     press(&mut app, Key::Left);
     assert_view(&app, "Kanban");
-    assert_eq!(lanes(&app)[0].0, "In progress, 1 current");
+    assert_eq!(lanes(&app)[0].0, "Working, 1 current");
     press(&mut app, Key::Tab);
     assert_eq!(focused(&app), "Refresh");
     click(&mut app, "list");
@@ -134,8 +134,8 @@ fn cedar_keeps_its_own_focus_and_last_known_entries_in_both_views() {
     assert_eq!(board.len(), 4);
     assert_eq!(board[0], local);
     assert_eq!(board[3], maps);
-    assert_eq!(lanes(&app)[0].0, "In progress, 1 current");
-    assert_eq!(lanes(&app)[2].0, "Completed, 0 current");
+    assert_eq!(lanes(&app)[0].0, "Working, 1 current");
+    assert_eq!(lanes(&app)[4].0, "Completed, 0 current");
     let dividers = |app: &App| {
         app.elements()
             .iter()
@@ -181,13 +181,66 @@ fn cedar_keeps_its_own_focus_and_last_known_entries_in_both_views() {
     assert_eq!(open::launches(&mut app, &mac, 4)[3], route);
     assert_eq!(focused(&app), maps);
     click(&mut app, "home");
-    click(&mut app, "open-activity");
+    click(&mut app, "activity");
     assert_eq!(focused(&app), "List");
     press(&mut app, Key::Left);
     press(&mut app, Key::Enter);
     assert_eq!(focused(&app), maps);
     assert!(app.take_url_requests().is_empty());
     assert!(app.take_announcements().is_empty());
+}
+
+#[test]
+fn snoozed_threads_wake_in_place_and_settled_threads_open_from_kanban() {
+    let t3 = T3::new();
+    let mac = Arc::new(Mac::default());
+    let mut app = connect_on(&t3, &mac, Prefs::memory());
+    let nap = with(
+        thread("dial", "pocket-radio", "Tune the dial", "running", NOW),
+        json!({"snoozed":true, "snoozedUntil":iso(NOW + 2000)}),
+    );
+    let settled = with(
+        thread("trail", "field-guide", "Index trail maps", "completed", NOW),
+        json!({"settled":true}),
+    );
+    t3.check(&mut app, "dev-grant", projects(), json!([nap, settled]));
+    wait(&mut app, |app| (cards(app).len() == 2).then_some(()));
+    let counts = |app: &App| {
+        lanes(app)
+            .into_iter()
+            .map(|(label, _)| label)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        counts(&app),
+        [
+            "Working, 0 current",
+            "Snoozed, 1 current",
+            "Settled, 1 current"
+        ]
+    );
+    app.focus_by_role("button", &cards(&app)[1]);
+    press(&mut app, Key::Enter);
+    assert_eq!(
+        open::launches(&mut app, &mac, 1),
+        [format!("t3code://threads/{MAC}/trail")]
+    );
+    click(&mut app, "list");
+    assert_eq!(focused(&app), "List");
+    assert!(cards(&app).is_empty());
+    click(&mut app, "kanban");
+    app.focus_by_role("button", &cards(&app)[0]);
+    app.frame(2.);
+    assert_eq!(
+        counts(&app),
+        [
+            "Working, 1 current",
+            "Snoozed, 0 current",
+            "Settled, 1 current"
+        ]
+    );
+    assert!(focused(&app).starts_with("Tune the dial. In progress."));
+    assert!(t3.listener.accept().is_err());
 }
 
 #[test]
@@ -200,9 +253,10 @@ fn an_unchanged_check_leaves_the_scroll_position_alone() {
         thread("trail", "field-guide", "Index trail maps", "running", NOW),
         thread("dial", "pocket-radio", "Tune the dial", "waiting", NOW),
         thread("proof", "almanac", "Print the proof", "failed", NOW),
+        thread("atlas", "almanac", "Print the atlas", "completed", NOW),
     ]);
     t3.check(&mut app, "dev-grant", projects(), threads.clone());
-    wait(&mut app, |app| (cards(app).len() == 3).then_some(()));
+    wait(&mut app, |app| (cards(app).len() == 4).then_some(()));
     click(&mut app, "activity");
     press(&mut app, Key::Down);
     let first = focused(&app);

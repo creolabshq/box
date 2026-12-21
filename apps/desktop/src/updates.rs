@@ -312,7 +312,7 @@ mod tests {
         window.update(|app, tx| app.checked(Status::Ready("0.0.4".into()), false, tx));
         window.frame(0.);
         assert!(window.find("update-notice").is_none());
-        let (x, y) = window.find("base64").unwrap();
+        let (x, y) = window.find("tools").unwrap();
         window.pointer_down(x, y);
         window.pointer_up(x, y);
         for _ in 0..2 {
