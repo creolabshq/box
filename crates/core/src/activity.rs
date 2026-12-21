@@ -1,6 +1,6 @@
 use std::{cmp::Reverse, collections::HashMap};
 
-pub const DAY: i64 = 86_400_000;
+const DAY: i64 = 86_400_000;
 const INACTIVE_FOR: i64 = 7 * DAY;
 const CURRENT_FOR: i64 = 60_000;
 

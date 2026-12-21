@@ -360,13 +360,15 @@ fn the_board_shows_each_main_thread_on_this_mac_once_in_status_order() {
         panic!("Not connected");
     };
     let kept = format!("{:?}", connection.this_mac.threads());
-    assert!(
-        !kept.contains("marker") && !kept.contains("Users"),
-        "{kept}"
-    );
+    for secret in ["marker", "Users", "dev-grant"] {
+        assert!(!kept.contains(secret), "{kept}");
+    }
     for element in app.elements() {
         let shown = format!("{:?} {:?}", element.label, element.text);
-        assert!(!shown.contains("marker"), "{shown}");
+        assert!(
+            !shown.contains("marker") && !shown.contains("dev-grant"),
+            "{shown}"
+        );
     }
     assert!(app.take_url_requests().is_empty());
     drop(app);
@@ -458,6 +460,9 @@ fn failed_checks_never_show_partial_or_outdated_activity_as_current() {
     });
     app.frame(30.);
     let held = t3.call(&mut app, "dev-grant", "t3_environment_links");
+    click(&mut app, "refresh");
+    thread::sleep(Duration::from_millis(50));
+    assert!(t3.listener.accept().is_err());
     app.frame(29.);
     assert_eq!(cards(&app), [current.as_str()]);
     app.frame(1.);

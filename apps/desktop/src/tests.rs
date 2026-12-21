@@ -265,8 +265,8 @@ fn accent_controls_keep_their_contrast_in_both_appearances() {
             assert!(contrast(c.submit_fg, over(overlay, c.bg_accent)) >= 4.5);
             assert!(contrast(c.text_accent, over(overlay, selected)) >= 4.5);
         }
-        let lane = over(c.bg_button_neutral, c.page);
-        for surface in [c.page, c.bg_base, lane] {
+        let lanes = [c.page, c.bg_base].map(|under| over(c.bg_button_neutral, under));
+        for surface in [c.page, c.bg_base].into_iter().chain(lanes) {
             assert!(contrast(c.border_focus, surface) >= 3.);
             assert!(contrast(c.text_muted, surface) >= 4.5);
         }
