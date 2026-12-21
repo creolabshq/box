@@ -108,7 +108,8 @@ fn each_edition_remembers_only_its_view_across_launches() {
 #[test]
 fn cedar_keeps_its_own_focus_and_last_known_entries_in_both_views() {
     let t3 = T3::new();
-    let mut app = connect(&t3, Prefs::memory());
+    let mac = Arc::new(Mac::default());
+    let mut app = connect_on(&t3, &mac, Prefs::memory());
     t3.check(
         &mut app,
         "dev-grant",
@@ -147,13 +148,13 @@ fn cedar_keeps_its_own_focus_and_last_known_entries_in_both_views() {
 
     let checked = format!("Last known {}", when(NOW - 5_000));
     let maps = format!(
-        "{checked}. Index trail maps. Completed. Field Guide, Cedar. Last activity {}. Direct link unavailable",
+        "{checked}. Index trail maps. Completed. Field Guide, Cedar. Last activity {}. Open in T3 Code",
         when(NOW)
     );
-    let mac = card("Index trail maps", "In progress", "Field Guide", Some(NOW));
+    let local = card("Index trail maps", "In progress", "Field Guide", Some(NOW));
     let board = cards(&app);
     assert_eq!(board.len(), 4);
-    assert_eq!(board[0], mac);
+    assert_eq!(board[0], local);
     assert_eq!(board[3], maps);
     assert_eq!(lanes(&app)[0].0, "In progress, 1 current");
     assert_eq!(lanes(&app)[2].0, "Completed, 0 current");
@@ -164,10 +165,17 @@ fn cedar_keeps_its_own_focus_and_last_known_entries_in_both_views() {
             .count()
     };
     assert_eq!(dividers(&app), 2);
+    let local_key = app.find_by_role("button", &local).unwrap().key.unwrap();
+    click(&mut app, &local_key);
+    assert_eq!(
+        open::launches(&mut app, &mac, 1),
+        [format!("t3code://threads/{MAC}/trail")]
+    );
     let cedar_key = app.find_by_role("button", &maps).unwrap().key.unwrap();
     click(&mut app, &cedar_key);
     assert_eq!(focused(&app), maps);
-    press(&mut app, Key::Enter);
+    let route = "t3code://threads/cedar/trail";
+    assert_eq!(open::launches(&mut app, &mac, 2)[1], route);
     click(&mut app, "list");
     assert_eq!(focused(&app), maps);
     assert_eq!(cards(&app), [0, 2, 1, 3].map(|i| board[i].as_str()));
@@ -175,10 +183,24 @@ fn cedar_keeps_its_own_focus_and_last_known_entries_in_both_views() {
     assert!(app.find_by_role("text", &checked).is_ok());
     assert!(app.find_by_role("text", "Cedar").is_ok());
     assert_eq!(spoken(&app, &cedar_key).0.as_deref(), Some(maps.as_str()));
+    mac.accepts.store(false, Ordering::SeqCst);
+    press(&mut app, Key::Enter);
+    assert_eq!(open::launches(&mut app, &mac, 3)[2], route);
+    let error = "macOS couldn’t open this main thread. Select it again to retry, or find it in T3 Code under Cedar → Field Guide → Index trail maps.";
+    assert!(app.find_by_role("text", error).is_ok());
+    assert_eq!(
+        app.take_announcements(),
+        [(error.into(), LiveRegion::Assertive)]
+    );
+    press(&mut app, Key::Escape);
+    assert!(app.find_by_role("text", error).is_err());
+    assert_eq!(focused(&app), maps);
+    mac.accepts.store(true, Ordering::SeqCst);
     press(&mut app, Key::Up);
     assert_eq!(focused(&app), board[1]);
     assert!(app.accessibility_action(&cedar_key, Action::Click, None));
     app.frame(0.);
+    assert_eq!(open::launches(&mut app, &mac, 4)[3], route);
     assert_eq!(focused(&app), maps);
     click(&mut app, "home");
     click(&mut app, "open-activity");

@@ -3,13 +3,14 @@ use crate::{
     BoxApp,
     activity::{Activity, Connection, Screen, Server, View, entry_key},
 };
-use box_core::activity::{Card, Column, State, board, list};
+use box_core::activity::{Card, Column, MainThread, State, board, list};
 use rune::{
     Cx, El, FocusGroupAxis, Key, KeyEvent, LiveRegion, LocalTime, Mods, ScrollSpec, Tx, col, el,
     row, text,
 };
 use rune_kit::Kit;
 
+const OPEN: &str = "Open in T3 Code";
 const UNAVAILABLE: &str = "Direct link unavailable";
 
 pub fn switch(view: View, k: &Kit) -> El {
@@ -226,10 +227,11 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
         col().w_full().padding(16.).children(empty)
     } else {
         let entries = match activity.view {
-            View::Kanban => kanban(&columns, k, cx),
+            View::Kanban => kanban(&columns, connection, k, cx),
             View::List => entries(
                 col().gap(6.),
                 list(&columns),
+                connection,
                 k,
                 View::List,
                 cx.window_width() < super::DOCK_AT,
@@ -247,7 +249,9 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
             .focus_group_active(connection.remembered.as_deref().unwrap_or_default())
             .on_key(|app: &mut BoxApp, event: &KeyEvent, tx: &mut Tx| {
                 if event.mods == Mods::NONE && event.key == Key::Escape {
-                    tx.focus(app.activity.view.key(), true);
+                    if !app.dismiss_rejection(tx) {
+                        tx.focus(app.activity.view.key(), true);
+                    }
                     return true;
                 }
                 false
@@ -280,7 +284,7 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
         .child(content)
 }
 
-fn kanban(columns: &[Column], k: &Kit, cx: &Cx<BoxApp>) -> El {
+fn kanban(columns: &[Column], connection: &Connection, k: &Kit, cx: &Cx<BoxApp>) -> El {
     let lanes: Vec<_> = columns
         .iter()
         .map(|column| {
@@ -295,7 +299,7 @@ fn kanban(columns: &[Column], k: &Kit, cx: &Cx<BoxApp>) -> El {
         .collect();
     el().auto_fit_columns(184.)
         .gap(10.)
-        .children(columns.iter().map(|column| lane(column, k)))
+        .children(columns.iter().map(|column| lane(column, connection, k)))
         .on_key_preview(move |_: &mut BoxApp, event: &KeyEvent, tx: &mut Tx| {
             let step = match (&event.key, event.mods) {
                 (Key::Left, Mods::NONE) => -1,
@@ -318,7 +322,7 @@ fn kanban(columns: &[Column], k: &Kit, cx: &Cx<BoxApp>) -> El {
         })
 }
 
-fn lane(column: &Column, k: &Kit) -> El {
+fn lane(column: &Column, connection: &Connection, k: &Kit) -> El {
     let c = &k.c;
     let status = column.status.label();
     let current = column.current;
@@ -348,12 +352,13 @@ fn lane(column: &Column, k: &Kit) -> El {
         .radius(k.radius.lg)
         .fill(c.bg_button_neutral)
         .child(heading);
-    entries(lane, &column.cards, k, View::Kanban, false)
+    entries(lane, &column.cards, connection, k, View::Kanban, false)
 }
 
 fn entries<'a>(
     mut group: El,
     cards: impl IntoIterator<Item = &'a Card<'a>>,
+    connection: &Connection,
     k: &Kit,
     view: View,
     compact: bool,
@@ -370,16 +375,44 @@ fn entries<'a>(
                     .color(k.c.text_muted),
             );
         }
-        group = group.child(entry(card, k, view, compact));
+        group = group.child(entry(card, connection.direct_link, k, view, compact));
+        let thread = card.thread;
+        if connection
+            .rejected
+            .as_ref()
+            .is_some_and(|(machine, id)| *machine == thread.machine && *id == thread.id)
+        {
+            group = group.child(
+                text(rejection(card.machine_name, thread))
+                    .w_full()
+                    .wrap()
+                    .px(3.)
+                    .font(k.ty.small)
+                    .color(k.c.danger.fg),
+            );
+        }
     }
     group
 }
 
-fn entry(card: &Card, k: &Kit, view: View, compact: bool) -> El {
+pub fn rejection(machine: &str, thread: &MainThread) -> String {
+    format!(
+        "macOS couldn’t open this main thread. Select it again to retry, or find it in T3 Code under {machine} → {} → {}.",
+        project(thread),
+        thread.title
+    )
+}
+
+fn project(thread: &MainThread) -> &str {
+    thread.project.as_deref().unwrap_or("Unknown project")
+}
+
+fn entry(card: &Card, direct_link: bool, k: &Kit, view: View, compact: bool) -> El {
     let c = &k.c;
     let thread = card.thread;
     let machine = card.machine_name;
-    let project = thread.project.as_deref().unwrap_or("Unknown project");
+    let project = project(thread);
+    let action = if direct_link { OPEN } else { UNAVAILABLE };
     let activity = thread.updated.map_or("Unknown".to_owned(), when);
     let mut name = Vec::new();
     name.extend(card.last_known.map(|at| format!("Last known {}", when(at))));
@@ -388,7 +421,7 @@ fn entry(card: &Card, k: &Kit, view: View, compact: bool) -> El {
     name.extend(thread.wait.map(|wait| wait.label().to_owned()));
     name.push(format!("{project}, {machine}"));
     name.push(format!("Last activity {activity}"));
-    name.push(UNAVAILABLE.into());
+    name.push(action.to_owned());
     let small = |value: &str| text(value).font(k.ty.small).color(c.text_muted);
     let title = text(&thread.title)
         .w_full()
@@ -396,6 +429,7 @@ fn entry(card: &Card, k: &Kit, view: View, compact: bool) -> El {
         .font(k.ty.body_medium)
         .color(c.text_base);
     let wait = thread.wait.map(|wait| small(wait.label()).w_full().wrap());
+    let unavailable = (!direct_link).then(|| small(UNAVAILABLE).w_full().wrap());
     let content = match view {
         View::Kanban => col()
             .w_full()
@@ -412,7 +446,7 @@ fn entry(card: &Card, k: &Kit, view: View, compact: bool) -> El {
                     .child(el().grow(1.))
                     .child(small(&activity)),
             )
-            .child(small(UNAVAILABLE).w_full().wrap()),
+            .children(unavailable),
         View::List => {
             let details = col()
                 .min_w(0.)
@@ -438,21 +472,25 @@ fn entry(card: &Card, k: &Kit, view: View, compact: bool) -> El {
                             .child(el().grow(1.))
                             .child(small(&activity)),
                     )
-                    .child(small(UNAVAILABLE))
+                    .children(unavailable)
             } else {
                 row()
                     .w_full()
                     .gap(12.)
                     .center_y()
                     .child(details.grow(1.))
-                    .child(col().w(140.).child(status).child(small(UNAVAILABLE)))
+                    .child(col().w(140.).child(status).children(unavailable))
                     .child(small(&activity))
             }
         }
     };
     let key = entry_key(thread);
+    let (machine, id) = (thread.machine.clone(), thread.id.clone());
     button(k, &key, name.join(". "))
-        .on_press(move |_: &mut BoxApp, tx: &mut Tx| tx.focus(&key, tx.focus_visible()))
+        .on_press(move |app: &mut BoxApp, tx: &mut Tx| {
+            tx.focus(&key, tx.focus_visible());
+            app.open_thread(&machine, &id, tx);
+        })
         .on_focus_change(|app: &mut BoxApp, focused, tx: &mut Tx| {
             if focused && let Screen::Connected(connection) = &mut app.activity.screen {
                 connection.remembered = tx.focused().map(str::to_owned);

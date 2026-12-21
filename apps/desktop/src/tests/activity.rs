@@ -1,12 +1,12 @@
 use super::*;
-use crate::activity::{Activity, Credentials};
+use crate::activity::{Activity, Credentials, Launcher};
 use rune::prefs::Prefs;
 use rune_base64::URL_SAFE_NO_PAD;
 use rune_json::{Value, json};
 use rune_url::form;
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use std::{
     collections::HashMap,
@@ -47,6 +47,52 @@ impl Credentials for Vault {
     }
 }
 
+const T3_CODE: &str = "com.t3tools.t3code";
+
+struct Mac {
+    handler: Mutex<Option<&'static str>>,
+    checks: AtomicUsize,
+    accepts: AtomicBool,
+    launched: Mutex<Vec<String>>,
+}
+
+impl Default for Mac {
+    fn default() -> Self {
+        Self {
+            handler: Mutex::new(Some(T3_CODE)),
+            checks: AtomicUsize::new(0),
+            accepts: AtomicBool::new(true),
+            launched: Mutex::default(),
+        }
+    }
+}
+
+impl Mac {
+    fn handle_with(&self, handler: Option<&'static str>) {
+        *self.handler.lock().unwrap() = handler;
+    }
+
+    fn checks(&self) -> usize {
+        self.checks.load(Ordering::SeqCst)
+    }
+
+    fn launched(&self) -> Vec<String> {
+        self.launched.lock().unwrap().clone()
+    }
+}
+
+impl Launcher for Mac {
+    fn handler(&self) -> Option<String> {
+        self.checks.fetch_add(1, Ordering::SeqCst);
+        self.handler.lock().unwrap().map(str::to_owned)
+    }
+
+    fn open(&self, route: &str) -> bool {
+        self.launched.lock().unwrap().push(route.to_owned());
+        self.accepts.load(Ordering::SeqCst)
+    }
+}
+
 fn desktop(edition: (&'static str, &'static str), vault: &Arc<Vault>) -> App {
     desktop_with_prefs(edition, vault, Prefs::memory())
 }
@@ -56,12 +102,21 @@ fn desktop_with_prefs(
     vault: &Arc<Vault>,
     prefs: Prefs,
 ) -> App {
+    desktop_on(&Arc::default(), edition, vault, prefs)
+}
+
+fn desktop_on(
+    mac: &Arc<Mac>,
+    edition: (&'static str, &'static str),
+    vault: &Arc<Vault>,
+    prefs: Prefs,
+) -> App {
     let app = crate::app();
     let handle = app.handle();
     handle.update(BoxApp::restore_connection);
     let state = BoxApp {
         handle: Some(handle),
-        activity: Activity::new(edition, vault.clone(), prefs),
+        activity: Activity::new(edition, vault.clone(), mac.clone(), prefs),
         ..BoxApp::default()
     };
     let mut app = app
