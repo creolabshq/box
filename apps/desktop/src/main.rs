@@ -10,6 +10,7 @@ macro_rules! resource {
     };
 }
 
+mod activity;
 mod appearance;
 #[cfg(test)]
 mod tests;
@@ -35,6 +36,7 @@ enum Page {
     #[default]
     Home,
     Base64,
+    Activity,
 }
 
 const COPY_TIMER: WakeKey = WakeKey::new(1);
@@ -68,6 +70,7 @@ struct BoxApp {
     handle: Option<AppHandle<Self>>,
     appearance: Appearance,
     updates: Option<updates::Updates>,
+    activity: activity::Activity,
     page: Page,
     drawer_collapsed: bool,
     overlay_return: Option<String>,
@@ -102,8 +105,13 @@ impl BoxApp {
         tx.focus("input", false);
     }
 
+    fn open_activity(&mut self, tx: &mut Tx) {
+        self.select(Page::Activity, tx);
+        tx.focus(self.activity.focus(), tx.focus_visible());
+    }
+
     fn toggle_drawer(&mut self, tx: &mut Tx, keyboard: bool) {
-        if self.page == Page::Home {
+        if self.page != Page::Base64 {
             return;
         }
         let trigger = tx.focused().unwrap_or("toggle-drawer").to_owned();
@@ -128,6 +136,7 @@ impl BoxApp {
 
     /// Closing the window forgets the session, so it reopens on Home, empty, in Encode.
     fn close(&mut self, tx: &mut Tx) {
+        self.cancel_approval(tx);
         self.direction = Direction::default();
         self.reset_session(tx);
         self.select(Page::Home, tx);
@@ -235,6 +244,7 @@ impl BoxApp {
 
     fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut changed = self.poll_updates(now, tx);
+        changed |= self.poll_activity(now, tx);
         if matches!(self.feedback, Feedback::Copied { until } if now >= until) {
             self.feedback = Feedback::None;
             changed = true;
@@ -257,6 +267,9 @@ impl BoxApp {
     }
 
     fn shortcut(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.page == Page::Activity {
+            return self.activity.shortcut(event, tx);
+        }
         if self.page != Page::Base64 {
             return false;
         }
@@ -351,6 +364,7 @@ fn main() {
     }
     let mut app = app();
     let handle = app.handle();
+    handle.update(BoxApp::restore_connection);
     let appearance = Appearance::load(rune::prefs::Prefs::open(id));
     handle.set_color_scheme(appearance.choice);
     // Finder uses the bundle icon. The running app follows the chosen appearance.
@@ -363,6 +377,7 @@ fn main() {
     let state = BoxApp {
         handle: Some(handle),
         appearance,
+        activity: activity::Activity::local(),
         updates: updates::Updates::enabled(),
         ..BoxApp::default()
     };

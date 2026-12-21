@@ -2,6 +2,8 @@ use super::*;
 use rune::{CopyError, Env, Key, Mods, Runtime};
 use std::time::{Duration, Instant};
 
+mod activity;
+
 fn open_tool() -> Runtime<BoxApp> {
     let mut app = super::app().headless_runtime((960., 640.), Env::default());
     app.frame(0.);
@@ -31,6 +33,71 @@ fn press(app: &mut Runtime<BoxApp>, key: Key) {
         mods: Mods::NONE,
     });
     app.frame(0.);
+}
+
+#[test]
+fn the_picker_accepts_only_pasted_mcp_addresses_and_shows_the_server_before_approval() {
+    let mut app = super::app().headless_runtime((960., 640.), Env::default());
+    app.frame(0.);
+    click(&mut app, "activity");
+    click(&mut app, "t3");
+    press(&mut app, Key::Text("https://cedar.example/mcp".into()));
+    assert!(app.find_by_role("button", "Continue in T3 Code").is_err());
+    for (url, accepted) in [
+        ("https://cedar.example/mcp", true),
+        ("http://cedar.example/mcp", false),
+        ("http://localhost.example:4422/mcp", false),
+        ("http://127.0.0.1:4422/mcp", true),
+        ("http://[::1]:4422/mcp", true),
+        ("http://localhost:4422/mcp", true),
+        ("http://192.0.2.1:4422/mcp", false),
+        ("https://reader:secret@cedar.example/mcp", false),
+        ("https://cedar.example/mcp?token=secret", false),
+        ("https://cedar.example/mcp#secret", false),
+        ("https://cedar.example/other/mcp", false),
+        ("https://cedar.example/../mcp", false),
+        ("https://cedar.example:0/mcp", false),
+        ("file:///mcp", false),
+        ("https://cedar.t3.example/mcp", true),
+    ] {
+        click(&mut app, "paste-mcp");
+        let request = app.take_clipboard_read_requests().pop().unwrap();
+        app.complete_clipboard_read(request.id, ClipboardContent::new(url));
+        app.frame(0.);
+        assert_eq!(
+            app.find_by_role("button", "Continue in T3 Code").is_ok(),
+            accepted,
+            "{url}"
+        );
+        assert_eq!(app.find_by_role("text", url).is_ok(), accepted);
+        assert!(app.take_url_requests().is_empty());
+    }
+}
+
+#[test]
+fn agent_activity_opens_from_overview_and_the_rail_without_the_tools_drawer() {
+    let mut app = super::app().headless_runtime((960., 640.), Env::default());
+    app.frame(0.);
+    assert!(app.find_by_role("option", "Home").unwrap().item_selected);
+    let overview = app.find_by_role("text", "Overview").unwrap();
+    let activity = app.find_by_role("button", "Agent activity").unwrap();
+    assert!(activity.rect[1] > overview.rect[1]);
+    click(&mut app, "open-activity");
+    assert!(app.find_by_role("button", "T3 Code").unwrap().focused);
+    click(&mut app, "tools");
+    app.paste("Field Guide");
+    app.focus_by_role("option", "Tools");
+    press(&mut app, Key::Down);
+    let selected = app.find_by_role("option", "Agent activity").unwrap();
+    assert!(selected.item_selected && selected.focused);
+    command(&mut app, Key::Command('b'));
+    assert!(app.find("drawer").is_none());
+    assert!(app.find("toggle-drawer").is_none());
+    press(&mut app, Key::Enter);
+    assert!(app.find_by_role("button", "T3 Code").unwrap().focused);
+    click(&mut app, "home");
+    click(&mut app, "base64");
+    assert_eq!(app.state.input.text, "Field Guide");
 }
 
 #[test]

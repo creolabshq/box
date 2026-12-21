@@ -22,6 +22,7 @@ glyph!(
     BINARY,
     r#"<rect x="14" y="14" width="4" height="6" rx="2"/><rect x="6" y="4" width="4" height="6" rx="2"/><path d="M6 20h4"/><path d="M14 10h4"/><path d="M6 14h2v6"/><path d="M14 4h2v6"/>"#
 );
+glyph!(PULSE, r#"<path d="M2 12H7L10 3L14 21L17 12H22"/>"#);
 glyph!(ARROW, r#"<path d="m9 18 6-6-6-6"/>"#);
 glyph!(
     PANEL,

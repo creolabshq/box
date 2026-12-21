@@ -12,10 +12,18 @@ acceptance = ["rune-update/test-hooks"]
 [dependencies]
 box-core.workspace = true
 rune-base64.workspace = true
+rune-http.workspace = true
 rune-json.workspace = true
 rune-kit.workspace = true
 rune-objc = { workspace = true, features = ["app-kit", "foundation"] }
+rune-rand.workspace = true
+rune-sha.workspace = true
+rune-time.workspace = true
 rune-update = { workspace = true, features = ["ed25519", "in-app", "net"] }
+rune-url.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
 
 [dependencies.rune]
 workspace = true
