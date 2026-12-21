@@ -73,9 +73,10 @@ fn proof(pending: bool) -> Value {
 }
 
 #[test]
-fn both_machines_publish_independently_and_focus_follows_the_right_copy() {
+fn both_machines_publish_independently_and_open_the_focused_copy() {
     let t3 = T3::new();
-    let mut app = connect(&t3, Prefs::memory());
+    let launcher = Arc::new(Mac::default());
+    let mut app = connect_on(&t3, &launcher, Prefs::memory());
     let (mac, remote) = both(&t3, &mut app);
     complete(&t3, &mut app, mac, json!([trail("running")]));
     let local = card(
@@ -99,7 +100,7 @@ fn both_machines_publish_independently_and_focus_follows_the_right_copy() {
     );
     complete(&t3, &mut app, remote, json!([trail("completed"), helper]));
     let copy = format!(
-        "Index trail maps. Completed. Almanac, Cedar. Last activity {}",
+        "Index trail maps. Completed. Almanac, Cedar. Last activity {}. Open in T3 Code",
         when(NOW - HOUR)
     );
     wait(&mut app, |app| {
@@ -109,8 +110,16 @@ fn both_machines_publish_independently_and_focus_follows_the_right_copy() {
     app.frame(0.);
     press(&mut app, Key::Tab);
     assert_eq!(focused(&app), local);
+    press(&mut app, Key::Enter);
+    assert_eq!(
+        open::launches(&mut app, &launcher, 1),
+        [format!("t3code://threads/{MAC}/trail")]
+    );
     press(&mut app, Key::Right);
     assert_eq!(focused(&app), copy);
+    press(&mut app, Key::Enter);
+    let route = "t3code://threads/cedar/trail";
+    assert_eq!(open::launches(&mut app, &launcher, 2)[1], route);
     app.take_announcements();
 
     app.frame(30.);
@@ -131,6 +140,16 @@ fn both_machines_publish_independently_and_focus_follows_the_right_copy() {
     });
     assert_eq!(focused(&app), last);
     assert_eq!(lanes(&app)[0].0, "In progress, 1 current");
+    launcher.accepts.store(false, Ordering::SeqCst);
+    press(&mut app, Key::Enter);
+    assert_eq!(open::launches(&mut app, &launcher, 3)[2], route);
+    let error = "macOS couldn’t open this main thread. Select it again to retry, or find it in T3 Code under Cedar → Almanac → Index trail maps.";
+    assert!(app.find_by_role("text", error).is_ok());
+    assert_eq!(
+        app.take_announcements(),
+        [(error.into(), LiveRegion::Assertive)]
+    );
+    assert_eq!(focused(&app), last);
     let mac = t3.call(&mut app, TOKEN, "t3_project_list");
     complete(&t3, &mut app, mac, json!([trail("running"), proof(false)]));
     wait(&mut app, |app| {
@@ -157,7 +176,7 @@ fn an_interrupted_page_keeps_the_check_time_and_only_complete_replies_restore_co
     complete(&t3, &mut app, mac, json!([&local]));
     complete(&t3, &mut app, remote, json!([proof(true)]));
     let current = format!(
-        "Review the print proof. Awaiting response. Almanac, Cedar. Last activity {}",
+        "Review the print proof. Awaiting response. Almanac, Cedar. Last activity {}. Open in T3 Code",
         when(NOW - MINUTE)
     );
     wait(&mut app, |app| (cards(app).len() == 2).then_some(()));

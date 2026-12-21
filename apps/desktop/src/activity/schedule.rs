@@ -89,6 +89,8 @@ impl Source {
 pub struct Connection {
     pub grant: Grant,
     pub manage: bool,
+    pub direct_link: bool,
+    pub rejected: Option<(String, String)>,
     expires: f64,
     next_check: f64,
     next_change: Option<i64>,
@@ -103,6 +105,8 @@ impl Connection {
             expires: now + grant.expires.saturating_sub(oauth::now()) as f64,
             grant,
             manage: false,
+            direct_link: false,
+            rejected: None,
             next_check: now,
             next_change: None,
             discovering: false,
@@ -115,7 +119,17 @@ impl Connection {
         self.sources.iter().map(|source| &source.machine)
     }
 
-    fn expired(&self, now: f64) -> bool {
+    pub(super) fn thread(&self, machine: &str, id: &str, now: i64) -> Option<(&str, &MainThread)> {
+        let source = self.sources.iter().find(|s| s.id == machine)?;
+        let thread = source
+            .machine
+            .threads(now)
+            .iter()
+            .find(|thread| thread.id == id && thread.visible(now))?;
+        Some((&source.machine.label, thread))
+    }
+
+    pub(super) fn expired(&self, now: f64) -> bool {
         now >= self.expires || oauth::now() >= self.grant.expires
     }
 
@@ -132,6 +146,11 @@ impl Connection {
         let now = tx.unix_ms();
         let previous = self.next_change.map_or(now, |at| now.min(at - 1));
         self.update_board(tx, previous, change);
+        if let Some((machine, id)) = &self.rejected
+            && self.thread(machine, id, now).is_none()
+        {
+            self.rejected = None;
+        }
         self.next_change = next_change(self.machines(), now);
         if let Some(at) = self.next_change {
             tx.wake_at_unix_key(CHANGE_TIMER, at);
@@ -217,9 +236,13 @@ impl BoxApp {
             connection.discovering = true;
             let grant = connection.grant.clone();
             let name = self.activity.name();
+            let launcher = self.activity.launcher.clone();
             if !self.activity_task(
-                move |attempt| check::discover(name, &grant, &attempt),
-                Self::discovered,
+                move |attempt| (check::discover(name, &grant, &attempt), launcher.handler()),
+                |app, (result, handler), tx| {
+                    app.activity.update_direct_link(handler);
+                    app.discovered(result, tx);
+                },
             ) {
                 self.discovered(Err(Error::Failed(Failure::Unavailable)), tx);
             }

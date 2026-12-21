@@ -1,11 +1,13 @@
 mod check;
 mod http;
+mod launch;
 mod oauth;
 mod schedule;
 mod store;
 
 use crate::{BoxApp, Page};
-use rune::{AppHandle, Chord, ChordKey, ChordMod, KeyEvent, Tx, WakeKey, prefs::Prefs};
+pub use launch::Launcher;
+use rune::{AppHandle, Chord, ChordKey, ChordMod, KeyEvent, LiveRegion, Tx, WakeKey, prefs::Prefs};
 use rune_http::{Scheme, Url};
 pub use schedule::Connection;
 use std::{
@@ -63,7 +65,7 @@ pub enum Screen {
     Busy,
     Locked,
     CleanupFailed,
-    Connected(Connection),
+    Connected(Box<Connection>),
 }
 
 pub struct Activity {
@@ -72,6 +74,7 @@ pub struct Activity {
     pub error: Option<&'static str>,
     attempt: Arc<()>,
     store: Store,
+    launcher: Arc<dyn Launcher>,
     pub unconfirmed: bool,
     pub warning_error: Option<&'static str>,
     pending_grant_requests: usize,
@@ -82,15 +85,21 @@ pub struct Activity {
 
 impl Default for Activity {
     fn default() -> Self {
-        Self::new(crate::APP, Arc::new(store::Keychain), Prefs::memory())
+        Self::new(
+            crate::APP,
+            Arc::new(store::Keychain),
+            Arc::new(()),
+            Prefs::memory(),
+        )
     }
 }
 
 impl Activity {
-    pub fn local() -> Self {
+    pub fn local(handle: AppHandle<BoxApp>) -> Self {
         Self::new(
             crate::APP,
             Arc::new(store::Keychain),
+            Arc::new(handle),
             Prefs::open(crate::APP.1),
         )
     }
@@ -98,6 +107,7 @@ impl Activity {
     pub fn new(
         (name, service): (&'static str, &'static str),
         credentials: Arc<dyn Credentials>,
+        launcher: Arc<dyn Launcher>,
         prefs: Prefs,
     ) -> Self {
         Self {
@@ -110,6 +120,7 @@ impl Activity {
                 service,
                 credentials,
             },
+            launcher,
             unconfirmed: prefs.get(REVOCATION_WARNING).unwrap_or(false),
             warning_error: None,
             pending_grant_requests: 0,
@@ -127,6 +138,16 @@ impl Activity {
 
     pub fn name(&self) -> &'static str {
         self.store.name
+    }
+
+    fn update_direct_link(&mut self, handler: Option<String>) {
+        let direct_link = handler.as_deref() == Some(launch::T3_CODE);
+        if let Screen::Connected(connection) = &mut self.screen {
+            connection.direct_link = direct_link;
+            if !direct_link {
+                connection.rejected = None;
+            }
+        }
     }
 
     fn save_revocation_warning(&mut self) {
@@ -238,7 +259,8 @@ impl BoxApp {
             }
             Ok(Access::Active(grant)) => {
                 self.activity.server = None;
-                self.show_activity(Screen::Connected(Connection::new(grant, tx.clock())), tx);
+                let connection = Connection::new(grant, tx.clock());
+                self.show_activity(Screen::Connected(Box::new(connection)), tx);
                 self.poll_activity(tx.clock(), tx);
             }
         }
@@ -303,6 +325,53 @@ impl BoxApp {
 
     pub fn disconnect(&mut self, tx: &mut Tx) {
         self.end_connection(Removal::Disconnect, tx);
+    }
+
+    pub fn open_thread(&mut self, machine: &str, id: &str, tx: &mut Tx) {
+        let target = (machine.to_owned(), id.to_owned());
+        let launcher = self.activity.launcher.clone();
+        if !self.activity_task(
+            move |_| launcher.handler(),
+            move |app, handler, tx| {
+                app.activity.update_direct_link(handler);
+                app.launch_thread(&target.0, &target.1, true, tx);
+            },
+        ) {
+            self.launch_thread(machine, id, false, tx);
+        }
+    }
+
+    fn launch_thread(&mut self, machine: &str, id: &str, verified: bool, tx: &mut Tx) {
+        let Screen::Connected(connection) = &mut self.activity.screen else {
+            return;
+        };
+        tx.instant();
+        if connection.expired(tx.clock()) {
+            return self.end_connection(Removal::Reconnect, tx);
+        }
+        if !connection.direct_link {
+            return;
+        }
+        let Some((label, thread)) = connection.thread(machine, id, tx.unix_ms()) else {
+            return;
+        };
+        connection.rejected = if verified && self.activity.launcher.open(&thread.route()) {
+            None
+        } else {
+            tx.announce(crate::view::rejection(label, thread), LiveRegion::Assertive);
+            Some((machine.to_owned(), id.to_owned()))
+        };
+    }
+
+    pub fn dismiss_rejection(&mut self, tx: &mut Tx) -> bool {
+        let Screen::Connected(connection) = &mut self.activity.screen else {
+            return false;
+        };
+        let dismissed = connection.rejected.take().is_some();
+        if dismissed {
+            tx.instant();
+        }
+        dismissed
     }
 
     fn show_activity(&mut self, screen: Screen, tx: &mut Tx) {

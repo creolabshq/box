@@ -4,6 +4,7 @@ mod icons;
 pub mod theme;
 
 use crate::{BoxApp, Feedback, Page};
+pub use activity::rejection;
 use box_core::base64::{Direction, Error};
 use rune::edit::TextSubstitutions;
 use rune::{
