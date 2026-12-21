@@ -375,9 +375,9 @@ fn main() {
         eprintln!("Couldn’t set the Dock icon: {error}");
     }
     let state = BoxApp {
+        activity: activity::Activity::local(handle.clone()),
         handle: Some(handle),
         appearance,
-        activity: activity::Activity::local(),
         updates: updates::Updates::enabled(),
         ..BoxApp::default()
     };

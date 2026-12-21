@@ -24,7 +24,11 @@ fn when(ms: i64) -> String {
 }
 
 fn connect(t3: &T3, prefs: Prefs) -> App {
-    let mut app = desktop_with_prefs(DEV, &Arc::default(), prefs);
+    connect_on(t3, &Arc::default(), prefs)
+}
+
+fn connect_on(t3: &T3, mac: &Arc<Mac>, prefs: Prefs) -> App {
+    let mut app = desktop_on(mac, DEV, &Arc::default(), prefs);
     app.set_wall_time(UNIX_EPOCH + Duration::from_millis(NOW as u64));
     issue(t3.exchange(&mut app, DEV.0), "dev-grant");
     app
@@ -103,7 +107,7 @@ fn focused(app: &App) -> String {
 
 fn card(title: &str, status: &str, project: &str, updated: Option<i64>) -> String {
     let activity = updated.map_or("Unknown".into(), when);
-    format!("{title}. {status}. {project}, This Mac. Last activity {activity}")
+    format!("{title}. {status}. {project}, This Mac. Last activity {activity}. Open in T3 Code")
 }
 
 #[test]
@@ -316,11 +320,11 @@ fn the_board_shows_each_main_thread_on_this_mac_once_in_status_order() {
                 Some(NOW - 5 * MINUTE)
             ),
             format!(
-                "Tune the dial. Waiting. Waiting for another agent. Pocket Radio, This Mac. Last activity {}",
+                "Tune the dial. Waiting. Waiting for another agent. Pocket Radio, This Mac. Last activity {}. Open in T3 Code",
                 when(NOW - 10 * MINUTE)
             ),
             format!(
-                "Hold the frequency. Waiting. Reason unknown. Pocket Radio, This Mac. Last activity {}",
+                "Hold the frequency. Waiting. Reason unknown. Pocket Radio, This Mac. Last activity {}. Open in T3 Code",
                 when(NOW - HOUR)
             ),
             card("Sort the glossary", "Failed", "Almanac", None),
@@ -576,7 +580,7 @@ fn a_main_thread_follows_its_own_status_and_leaves_at_exactly_seven_days() {
         t3.check(&mut app, "dev-grant", projects(), threads);
         let updated = NOW - 4 * MINUTE + step as i64 * MINUTE;
         let label = format!(
-            "Index trail maps. {expected}. Field Guide, This Mac. Last activity {}",
+            "Index trail maps. {expected}. Field Guide, This Mac. Last activity {}. Open in T3 Code",
             when(updated)
         );
         wait(&mut app, |app| {
@@ -605,7 +609,8 @@ fn a_main_thread_follows_its_own_status_and_leaves_at_exactly_seven_days() {
 #[test]
 fn every_card_is_reachable_by_keyboard_in_both_appearances_and_widths() {
     let t3 = T3::new();
-    let mut app = connect(&t3, Prefs::memory());
+    let mac = Arc::new(Mac::default());
+    let mut app = connect_on(&t3, &mac, Prefs::memory());
     t3.check(
         &mut app,
         "dev-grant",
@@ -699,6 +704,14 @@ fn every_card_is_reachable_by_keyboard_in_both_appearances_and_widths() {
         press(&mut app, Key::Up);
         assert_eq!(&focused(&app), label);
     }
+    let dial = format!("t3code://threads/{MAC}/dial");
+    let launched = wait(&mut app, |_| {
+        let launched = mac.launched();
+        (launched.len() == 2).then_some(launched)
+    });
+    assert_eq!(launched, [dial.clone(), dial]);
     assert!(app.take_url_requests().is_empty());
     assert!(t3.listener.accept().is_err());
 }
+
+mod open;

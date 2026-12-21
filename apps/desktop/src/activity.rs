@@ -1,11 +1,13 @@
 mod check;
 mod http;
+mod launch;
 mod oauth;
 mod store;
 
 use crate::{BoxApp, Page};
 use box_core::activity::{Failure, Machine};
-use rune::{Chord, ChordKey, ChordMod, KeyEvent, Tx, WakeKey, prefs::Prefs};
+pub use launch::Launcher;
+use rune::{AppHandle, Chord, ChordKey, ChordMod, KeyEvent, LiveRegion, Tx, WakeKey, prefs::Prefs};
 use rune_http::{Scheme, Url};
 use std::{
     net::IpAddr,
@@ -69,6 +71,8 @@ pub struct Connection {
     pub grant: oauth::Grant,
     pub manage: bool,
     pub this_mac: Machine,
+    pub direct_link: bool,
+    pub rejected: Option<(String, String)>,
     expires: f64,
     next_check: f64,
 }
@@ -79,6 +83,7 @@ pub struct Activity {
     pub error: Option<&'static str>,
     attempt: Arc<()>,
     store: Store,
+    launcher: Arc<dyn Launcher>,
     pub unconfirmed: bool,
     pub warning_error: Option<&'static str>,
     pending_grant_requests: usize,
@@ -89,15 +94,21 @@ pub struct Activity {
 
 impl Default for Activity {
     fn default() -> Self {
-        Self::new(crate::APP, Arc::new(store::Keychain), Prefs::memory())
+        Self::new(
+            crate::APP,
+            Arc::new(store::Keychain),
+            Arc::new(()),
+            Prefs::memory(),
+        )
     }
 }
 
 impl Activity {
-    pub fn local() -> Self {
+    pub fn local(handle: AppHandle<BoxApp>) -> Self {
         Self::new(
             crate::APP,
             Arc::new(store::Keychain),
+            Arc::new(handle),
             Prefs::open(crate::APP.1),
         )
     }
@@ -105,6 +116,7 @@ impl Activity {
     pub fn new(
         (name, service): (&'static str, &'static str),
         credentials: Arc<dyn Credentials>,
+        launcher: Arc<dyn Launcher>,
         prefs: Prefs,
     ) -> Self {
         Self {
@@ -117,6 +129,7 @@ impl Activity {
                 service,
                 credentials,
             },
+            launcher,
             unconfirmed: prefs.get(REVOCATION_WARNING).unwrap_or(false),
             warning_error: None,
             pending_grant_requests: 0,
@@ -134,6 +147,14 @@ impl Activity {
 
     pub fn name(&self) -> &'static str {
         self.store.name
+    }
+
+    fn found(&mut self, handler: Option<String>) -> bool {
+        let direct_link = handler.as_deref() == Some(launch::T3_CODE);
+        if let Screen::Connected(connection) = &mut self.screen {
+            connection.direct_link = direct_link;
+        }
+        direct_link
     }
 
     fn save_revocation_warning(&mut self) {
@@ -251,6 +272,8 @@ impl BoxApp {
                         grant,
                         manage: false,
                         this_mac: Machine::default(),
+                        direct_link: false,
+                        rejected: None,
                         expires,
                         next_check: tx.clock(),
                     }),
@@ -324,6 +347,51 @@ impl BoxApp {
 
     pub fn disconnect(&mut self, tx: &mut Tx) {
         self.end_connection(Removal::Disconnect, tx);
+    }
+
+    pub fn open_thread(&mut self, machine: &str, id: &str) {
+        let Screen::Connected(connection) = &self.activity.screen else {
+            return;
+        };
+        let Some(thread) = connection
+            .this_mac
+            .threads()
+            .iter()
+            .find(|thread| thread.machine == machine && thread.id == id)
+        else {
+            return;
+        };
+        let route = thread.route();
+        let rejection = crate::view::rejection(thread);
+        let entry = (thread.machine.clone(), thread.id.clone());
+        let launcher = self.activity.launcher.clone();
+        let check = launcher.clone();
+        self.activity_task(
+            move |_| check.handler(),
+            move |app, handler, tx| {
+                if app.activity.found(handler) {
+                    let accepted = launcher.open(&route);
+                    if let Screen::Connected(connection) = &mut app.activity.screen {
+                        connection.rejected = (!accepted).then_some(entry);
+                    }
+                    if !accepted {
+                        tx.announce(rejection, LiveRegion::Assertive);
+                    }
+                }
+                tx.instant();
+            },
+        );
+    }
+
+    pub fn dismiss_rejection(&mut self, tx: &mut Tx) -> bool {
+        let Screen::Connected(connection) = &mut self.activity.screen else {
+            return false;
+        };
+        let dismissed = connection.rejected.take().is_some();
+        if dismissed {
+            tx.instant();
+        }
+        dismissed
     }
 
     fn activity_checked(&mut self, read: check::Read, tx: &mut Tx) {
@@ -490,9 +558,13 @@ impl BoxApp {
                 tx.wake_at_key(TIMER, connection.expires);
                 let grant = connection.grant.clone();
                 let name = self.activity.name();
+                let launcher = self.activity.launcher.clone();
                 if !self.activity_task(
-                    move |attempt| check::this_mac(name, &grant, &attempt),
-                    Self::activity_checked,
+                    move |attempt| (check::this_mac(name, &grant, &attempt), launcher.handler()),
+                    |app, (read, handler), tx| {
+                        app.activity.found(handler);
+                        app.activity_checked(read, tx);
+                    },
                 ) {
                     self.activity_checked(check::Read::Failed(Failure::Unavailable), tx);
                 }
