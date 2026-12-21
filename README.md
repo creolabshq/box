@@ -26,9 +26,9 @@ installed version. You can also open Box directly from the disk image.
    **Read only** is sufficient. You can keep using Base64 during approval.
 
 Open **Manage connection** to see the server and expiry date or to
-**Disconnect**. Access lasts 30 days. Box and Box Dev store separate grants
-in the local Keychain. If Box cannot confirm revocation, revoke that edition’s
-entry in T3 Code under **Settings → Sharing & access**.
+**Disconnect**. Access lasts up to 30 days. Box and Box Dev store separate
+grants in the local Keychain. If Box cannot confirm revocation, revoke that
+edition’s entry in T3 Code under **Settings → Sharing & access**.
 
 ## Check for updates
 

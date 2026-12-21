@@ -50,9 +50,12 @@ pub fn page(activity: &Activity, k: &Kit) -> El {
         .items_start()
         .children(activity.unconfirmed.then(|| {
             alert(&format!(
-                "Access may still be valid in T3 Code. Revoke the matching {} entry under Settings → Sharing & access.",
+                "An earlier approval may still be valid. On the T3 Code server you approved, revoke the matching {} entry under Settings → Sharing & access.",
                 activity.name()
             )).key("revocation-warning")
+        }))
+        .children(activity.unconfirmed.then(|| {
+            action("dismiss-revocation", "Dismiss warning", false).on_press(BoxApp::dismiss_revocation)
         }));
     let body = match &activity.screen {
         Screen::Picker => body.child(heading("Choose a connection")).child(
@@ -93,7 +96,7 @@ pub fn page(activity: &Activity, k: &Kit) -> El {
                     "Box only lists machines, projects and threads. It never requests messages or controls agents."
                 ))
                 .child(paragraph(
-                    "Access lasts 30 days. Disconnect in Box or revoke access in T3 Code under Settings → Sharing & access."
+                    "Access lasts up to 30 days. Disconnect in Box or revoke access in T3 Code under Settings → Sharing & access."
                 ))
                 .children(activity.server.as_ref().map(|_| {
                     action("continue", "Continue in T3 Code", true).on_press(BoxApp::authorize)

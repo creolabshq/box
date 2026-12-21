@@ -253,17 +253,34 @@ pub fn bearer(token: &str) -> bool {
 pub enum Redemption {
     Saved(Grant),
     Unsaved { revoked: bool },
-    Invalid { revoked: bool },
+    Rejected,
+    Unconfirmed,
 }
 
 impl Exchange {
-    pub fn redeem(self, store: &super::Store) -> Option<Redemption> {
+    pub fn redeem(self, store: &super::Store) -> Redemption {
         let start = now();
-        let data = http::json(post(&self.token, self.body))?;
-        let token = data["access_token"].as_str()?;
-        if !bearer(token) {
-            return None;
+        let Some(response) = http::send(post(&self.token, self.body)) else {
+            return Redemption::Unconfirmed;
+        };
+        let status = response.status();
+        let Some(data) = http::body(response) else {
+            return Redemption::Unconfirmed;
+        };
+        if !matches!(status, 200 | 201) {
+            let error = data["error"].as_str().unwrap_or_default();
+            return if matches!(status, 400 | 401)
+                && !error.is_empty()
+                && data.get("access_token").is_none()
+            {
+                Redemption::Rejected
+            } else {
+                Redemption::Unconfirmed
+            };
         }
+        let Some(token) = data["access_token"].as_str().filter(|token| bearer(token)) else {
+            return Redemption::Unconfirmed;
+        };
         let grant = Grant {
             server: self.server,
             token: token.to_owned(),
@@ -275,16 +292,18 @@ impl Exchange {
             .is_some_and(|kind| kind.eq_ignore_ascii_case("bearer"))
             || grant.expires <= now()
         {
-            return Some(Redemption::Invalid {
-                revoked: grant.revoke(),
-            });
+            return if grant.revoke() {
+                Redemption::Rejected
+            } else {
+                Redemption::Unconfirmed
+            };
         }
         if store.save(&grant).is_err() {
-            return Some(Redemption::Unsaved {
+            return Redemption::Unsaved {
                 revoked: grant.revoke(),
-            });
+            };
         }
-        Some(Redemption::Saved(grant))
+        Redemption::Saved(grant)
     }
 }
 

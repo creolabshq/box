@@ -401,6 +401,7 @@ fn keychain_errors_offer_retry_and_an_unsaved_grant_is_revoked() {
     wait(&mut app, |app| app.find("retry"));
     assert!(vault.items.lock().unwrap().is_empty());
     assert!(app.find("manage").is_none());
+    assert!(app.find("revocation-warning").is_none());
 }
 
 impl Request {
@@ -472,7 +473,10 @@ fn expiry_while_a_request_is_in_flight_discards_the_grant_and_ignores_the_reply(
 fn disconnect_erases_local_access_before_revocation_and_warns_when_offline() {
     let t3 = T3::new();
     let vault = Arc::new(Vault::default());
-    let mut app = desktop(DEV, &vault);
+    let dir = std::env::temp_dir().join(format!("box-offline-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("prefs.json");
+    let mut app = desktop_with_prefs(DEV, &vault, Prefs::at(&path));
     issue(t3.exchange(&mut app, DEV.0), "dev-grant");
     let late = t3.discover(&mut app, "dev-grant");
     click(&mut app, "manage");
@@ -493,10 +497,39 @@ fn disconnect_erases_local_access_before_revocation_and_warns_when_offline() {
     drop(discovery);
     drop(revoke);
     wait(&mut app, |app| app.find("revocation-warning"));
-    assert!(app.find_by_role("text", "Access may still be valid in T3 Code. Revoke the matching Box Dev entry under Settings → Sharing & access.").is_ok());
+    assert!(app.find_by_role("text", "An earlier approval may still be valid. On the T3 Code server you approved, revoke the matching Box Dev entry under Settings → Sharing & access.").is_ok());
     app.frame(61.);
+    drop(app);
+    let state = std::fs::read_to_string(&path).unwrap();
+    assert!(!state.contains("dev-grant") && !state.contains(&t3.origin));
+    let mut app = desktop_with_prefs(DEV, &vault, Prefs::at(&path));
+    assert!(app.find("t3").is_some());
+    assert!(app.find("revocation-warning").is_some());
+    click(&mut app, "dismiss-revocation");
+    assert!(app.find("revocation-warning").is_none());
+    drop(app);
+    let app = desktop_with_prefs(DEV, &vault, Prefs::at(&path));
+    assert!(app.find("revocation-warning").is_none());
     assert!(t3.listener.accept().is_err());
-    assert!(desktop(DEV, &vault).find("t3").is_some());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_lost_token_response_warns_about_access_but_an_explicit_rejection_does_not() {
+    let t3 = T3::new();
+    let vault = Arc::new(Vault::default());
+    let mut app = desktop(BOX, &vault);
+    t3.exchange(&mut app, BOX.0)
+        .respond(400, "", json!({"error":"invalid_grant"}));
+    wait(&mut app, |app| app.find("continue"));
+    assert!(app.find("revocation-warning").is_none());
+
+    let mut app = desktop(BOX, &vault);
+    drop(t3.exchange(&mut app, BOX.0));
+    wait(&mut app, |app| app.find("continue"));
+    assert!(app.find("revocation-warning").is_some());
+    assert!(vault.items.lock().unwrap().is_empty());
+    assert!(t3.listener.accept().is_err());
 }
 
 #[test]
@@ -573,14 +606,16 @@ fn a_disconnect_interrupted_by_keychain_lock_cannot_restore_the_grant_on_relaunc
     vault.locked.store(true, Ordering::SeqCst);
     click(&mut app, "manage");
     click(&mut app, "disconnect");
-    drop(t3.request(&mut app, "post /revoke"));
+    let revoke = t3.request(&mut app, "post /revoke");
     wait(&mut app, |app| app.find("retry"));
     drop(app);
+    drop(revoke);
     let state = std::fs::read_to_string(&path).unwrap();
     assert!(!state.contains("dev-grant") && !state.contains(&t3.origin));
     vault.locked.store(false, Ordering::SeqCst);
     let app = desktop_with_prefs(DEV, &vault, Prefs::at(&path));
     assert!(app.find("t3").is_some());
+    assert!(app.find("revocation-warning").is_some());
     assert!(vault.read(DEV.1).unwrap().is_none());
     assert!(t3.listener.accept().is_err());
     std::fs::remove_dir_all(dir).unwrap();

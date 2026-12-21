@@ -21,7 +21,7 @@ pub fn json(request: Request) -> Option<Value> {
     body(response)
 }
 
-fn body(response: Response) -> Option<Value> {
+pub(super) fn body(response: Response) -> Option<Value> {
     decode(&response.read_to_end_limited(64 * 1024).ok()?)
 }
 

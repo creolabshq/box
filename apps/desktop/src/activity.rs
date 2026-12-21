@@ -15,6 +15,7 @@ use store::{Access, Removal, Store};
 
 const TIMER: WakeKey = WakeKey::new(4);
 const KEEP_SERVER: &str = "keepServerOnPendingRemoval";
+const REVOCATION_WARNING: &str = "unconfirmedRevocation";
 const UNAVAILABLE: &str = "Couldn’t connect. Check the address and make sure T3 Code is running.";
 const BROWSER: &str = "Couldn’t open the approval page. Try again.";
 
@@ -77,6 +78,7 @@ pub struct Activity {
     attempt: Arc<()>,
     store: Store,
     pub unconfirmed: bool,
+    revoking: usize,
     pub reconnect: bool,
     pending_removal: Option<Removal>,
     prefs: Prefs,
@@ -112,7 +114,8 @@ impl Activity {
                 service,
                 credentials,
             },
-            unconfirmed: false,
+            unconfirmed: prefs.get(REVOCATION_WARNING).unwrap_or(false),
+            revoking: 0,
             reconnect: false,
             pending_removal: prefs.get::<bool>(KEEP_SERVER).map(|keep| {
                 if keep {
@@ -127,6 +130,18 @@ impl Activity {
 
     pub fn name(&self) -> &'static str {
         self.store.name
+    }
+
+    fn save_revocation_warning(&mut self) {
+        let pending = self.unconfirmed || self.revoking > 0;
+        if self.prefs.set(REVOCATION_WARNING, &pending).is_err() {
+            eprintln!("Couldn’t save the T3 Code revocation warning.");
+        }
+    }
+
+    fn record_revocation(&mut self, confirmed: bool) {
+        self.unconfirmed |= !confirmed;
+        self.save_revocation_warning();
     }
 
     pub fn focus(&self) -> &'static str {
@@ -246,18 +261,29 @@ impl BoxApp {
         self.activity.attempt = Arc::new(());
         tx.cancel_wake(TIMER);
         self.activity.pending_removal = Some(removal);
+        if revoke.is_some() {
+            self.activity.revoking += 1;
+            self.activity.save_revocation_warning();
+        }
         self.restore_connection(tx);
         if let Some(grant) = revoke
-            && !self.background(
-                move || grant.revoke(),
-                |app, confirmed, tx| {
-                    app.activity.unconfirmed |= !confirmed;
-                    tx.instant();
-                },
-            )
+            && !self.background(move || grant.revoke(), Self::revocation_finished)
         {
-            self.activity.unconfirmed = true;
+            self.revocation_finished(false, tx);
         }
+    }
+
+    fn revocation_finished(&mut self, confirmed: bool, tx: &mut Tx) {
+        self.activity.revoking -= 1;
+        self.activity.record_revocation(confirmed);
+        tx.instant();
+    }
+
+    pub fn dismiss_revocation(&mut self, tx: &mut Tx) {
+        self.activity.unconfirmed = false;
+        self.activity.save_revocation_warning();
+        tx.focus(self.activity.focus(), tx.focus_visible());
+        tx.instant();
     }
 
     pub fn disconnect(&mut self, tx: &mut Tx) {
@@ -374,18 +400,18 @@ impl BoxApp {
                 if !self.activity_task(
                     move |_| exchange.redeem(&store),
                     |app, result, tx| match result {
-                        Some(oauth::Redemption::Saved(grant)) => {
+                        oauth::Redemption::Saved(grant) => {
                             app.restored(Ok(Access::Active(grant)), tx)
                         }
-                        Some(oauth::Redemption::Unsaved { revoked }) => {
-                            app.activity.unconfirmed |= !revoked;
+                        oauth::Redemption::Unsaved { revoked } => {
+                            app.activity.record_revocation(revoked);
                             app.show_activity(Screen::Locked, tx);
                         }
-                        Some(oauth::Redemption::Invalid { revoked }) => {
-                            app.activity.unconfirmed |= !revoked;
+                        oauth::Redemption::Unconfirmed => {
+                            app.activity.record_revocation(false);
                             app.stop_approval(Some(UNAVAILABLE), tx);
                         }
-                        None => app.stop_approval(Some(UNAVAILABLE), tx),
+                        oauth::Redemption::Rejected => app.stop_approval(Some(UNAVAILABLE), tx),
                     },
                 ) {
                     self.stop_approval(Some(UNAVAILABLE), tx);
