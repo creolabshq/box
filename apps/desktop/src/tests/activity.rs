@@ -143,6 +143,7 @@ impl T3 {
 
     fn request(&self, app: &mut App, path: &str) -> Request {
         let (mut stream, _) = wait(app, |_| self.listener.accept().ok());
+        stream.set_nonblocking(false).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(3)))
             .unwrap();

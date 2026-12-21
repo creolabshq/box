@@ -148,6 +148,7 @@ impl Approval {
                 Err(_) => return None,
             };
             let timeout = Some(Duration::from_secs(1));
+            stream.set_nonblocking(false).ok()?;
             stream.set_read_timeout(timeout).ok()?;
             stream.set_write_timeout(timeout).ok()?;
             let reply = rune_http::read_head(&mut stream, &mut Vec::new(), 16384)
