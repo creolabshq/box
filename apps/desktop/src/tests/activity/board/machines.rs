@@ -55,6 +55,13 @@ fn complete(t3: &T3, app: &mut App, list: Call, rows: Value) {
     threads(t3, app, list).reply(json!({"threads":rows, "nextCursor":null}));
 }
 
+fn finish_interrupted_read(app: &mut App, call: Call, rows: Value) {
+    call.reply(json!({"threads":rows, "nextCursor":null}));
+    wait(app, |app| {
+        (!app.state.activity.workers.contains(CEDAR)).then_some(())
+    });
+}
+
 fn trail(status: &str) -> Value {
     thread("trail", "shared", "Index trail maps", status, NOW - HOUR)
 }
@@ -284,7 +291,7 @@ fn a_slow_machine_ages_during_its_read_without_delaying_manual_or_background_che
     assert!(matches!(app.request_close(), rune::CloseResponse::Close));
     app.poll_hidden();
     assert_eq!(app.next_wake(), Some(Duration::from_secs(1)));
-    slow.reply(json!({"threads":[proof(false)], "nextCursor":null}));
+    finish_interrupted_read(&mut app, slow, json!([proof(false)]));
     app.frame_after_gap(1.);
     let (mac, remote) = both(&t3, &mut app);
     assert!(app.state.page == Page::Home);
@@ -373,7 +380,7 @@ fn a_reconnected_machine_waits_for_its_interrupted_request_to_finish() {
         app.find_by_role("group", "In progress, 1 current").ok()
     });
     assert!(t3.listener.accept().is_err());
-    held.reply(json!({"threads":[], "nextCursor":null}));
+    finish_interrupted_read(&mut app, held, json!([]));
     app.frame(30.);
     let (mac, remote) = both(&t3, &mut app);
     assert!(cards(&app)[0].starts_with("Last known"));
@@ -386,8 +393,47 @@ fn a_reconnected_machine_waits_for_its_interrupted_request_to_finish() {
 }
 
 #[test]
+fn replacing_the_grant_does_not_start_a_second_read_on_the_same_machine() {
+    let t3 = T3::new();
+    let mut app = connect(&t3, Prefs::memory());
+    let (mac, remote) = both(&t3, &mut app);
+    complete(&t3, &mut app, mac, json!([trail("running")]));
+    let held = threads(&t3, &mut app, remote);
+    wait(&mut app, |app| (cards(app).len() == 1).then_some(()));
+    click(&mut app, "manage");
+    click(&mut app, "disconnect");
+    t3.request(&mut app, "post /revoke")
+        .respond(200, "", json!({}));
+    wait(&mut app, |app| app.find("t3"));
+
+    issue(t3.exchange(&mut app, DEV.0), TOKEN);
+    discover(&t3, &mut app, cedar("reachable", NOW + DAY));
+    let mac = t3.call(&mut app, TOKEN, "t3_project_list");
+    assert!(mac.arguments.get("environmentId").is_none());
+    complete(&t3, &mut app, mac, json!([]));
+    wait(&mut app, |app| {
+        app.find_by_role("text", &format!("Checked {}", when(NOW)))
+            .ok()
+    });
+    assert!(t3.listener.accept().is_err());
+    finish_interrupted_read(&mut app, held, json!([proof(true)]));
+    app.frame(30.);
+    let (mac, remote) = both(&t3, &mut app);
+    assert!(cards(&app).is_empty());
+    complete(&t3, &mut app, mac, json!([]));
+    complete(&t3, &mut app, remote, json!([proof(false)]));
+    wait(&mut app, |app| {
+        app.find_by_role("group", "Completed, 1 current").ok()
+    });
+}
+
+#[test]
 fn losing_the_server_during_a_linked_read_also_affects_this_mac() {
-    for during_body in [false, true] {
+    for partial in [
+        None,
+        Some("HTTP/1.1 200 OK\r\nContent-Len"),
+        Some("HTTP/1.1 200 OK\r\nContent-Length: 32\r\n\r\n{"),
+    ] {
         let t3 = T3::new();
         let mut app = initial_check(&t3);
         app.frame(30.);
@@ -398,11 +444,8 @@ fn losing_the_server_during_a_linked_read_also_affects_this_mac() {
             app.find_by_role("group", "Waiting, 1 current").ok()
         });
         drop(t3);
-        if during_body {
-            held.request
-                .stream
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 32\r\n\r\n{")
-                .unwrap();
+        if let Some(partial) = partial {
+            held.request.stream.write_all(partial.as_bytes()).unwrap();
             drop(held);
         } else {
             held.reply(json!({"threads":[], "nextCursor":1}));
@@ -434,7 +477,7 @@ fn local_server_loss_affects_both_machines_and_a_rejected_grant_ends_all_checks(
             .all(|s| s.starts_with("Last known"))
             .then_some(())
     });
-    late.reply(json!({"threads":[], "nextCursor":null}));
+    finish_interrupted_read(&mut app, late, json!([]));
     click(&mut app, "refresh");
     let (mac, remote) = both(&t3, &mut app);
     assert_eq!(cards(&app).len(), 2);

@@ -6,8 +6,8 @@ use super::{
 use box_core::activity::{Failure, Link, Machine, MainThread, next_change};
 use rune::{AppHandle, Tx, WakeKey};
 use std::{
-    collections::HashMap,
-    sync::{Arc, Weak},
+    collections::{HashMap, HashSet},
+    sync::Arc,
 };
 
 pub(super) const CHANGE_TIMER: WakeKey = WakeKey::new(5);
@@ -40,14 +40,12 @@ impl Source {
         name: &'static str,
         grant: &Grant,
         deadline: f64,
-        workers: &mut HashMap<String, Weak<()>>,
+        workers: &mut HashSet<String>,
     ) {
         let link = self.machine.link();
-        if !link.reachable() || self.reading.is_some() || workers.contains_key(&self.id) {
+        if !link.reachable() || !workers.insert(self.id.clone()) {
             return;
         }
-        let worker = Arc::new(());
-        workers.insert(self.id.clone(), Arc::downgrade(&worker));
         let id = self.id.clone();
         let grant = grant.clone();
         let read = Reading {
@@ -59,10 +57,10 @@ impl Source {
             handle,
             move || {
                 let result = check::read(name, &grant, &id, link != Link::Local, &attempt);
-                drop(worker);
-                (attempt, result)
+                (id, attempt, result)
             },
-            |app, (attempt, result), tx| {
+            |app, (id, attempt, result), tx| {
+                app.activity.workers.remove(&id);
                 if let Some(active) = attempt.upgrade() {
                     app.activity_checked(&active, result, tx);
                 }
@@ -70,6 +68,7 @@ impl Source {
         ) {
             self.reading = Some(read);
         } else {
+            workers.remove(&self.id);
             self.fail(Failure::Unavailable);
         }
     }
@@ -96,7 +95,6 @@ pub struct Connection {
     next_change: Option<i64>,
     discovering: bool,
     sources: Vec<Source>,
-    workers: HashMap<String, Weak<()>>,
 }
 
 impl Connection {
@@ -111,7 +109,6 @@ impl Connection {
             next_change: None,
             discovering: false,
             sources: vec![Source::new(Target::local(""))],
-            workers: HashMap::new(),
         }
     }
 
@@ -267,16 +264,13 @@ impl BoxApp {
         let deadline = tx.clock() + READ_TIMEOUT;
         connection.publish(tx, |connection| {
             connection.replace_sources(targets, now);
-            connection
-                .workers
-                .retain(|_, worker| worker.strong_count() > 0);
             for source in &mut connection.sources {
                 source.check(
                     self.handle.clone(),
                     name,
                     &connection.grant,
                     deadline,
-                    &mut connection.workers,
+                    &mut self.activity.workers,
                 );
             }
         });

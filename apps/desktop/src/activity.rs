@@ -11,6 +11,7 @@ use rune::{AppHandle, Chord, ChordKey, ChordMod, KeyEvent, LiveRegion, Tx, WakeK
 use rune_http::{Scheme, Url};
 pub use schedule::Connection;
 use std::{
+    collections::HashSet,
     net::IpAddr,
     sync::{Arc, Weak},
     thread,
@@ -70,6 +71,7 @@ pub enum Screen {
 
 pub struct Activity {
     pub screen: Screen,
+    pub workers: HashSet<String>,
     pub server: Option<Server>,
     pub error: Option<&'static str>,
     attempt: Arc<()>,
@@ -112,6 +114,7 @@ impl Activity {
     ) -> Self {
         Self {
             screen: Screen::Picker,
+            workers: HashSet::new(),
             server: None,
             error: None,
             attempt: Arc::new(()),

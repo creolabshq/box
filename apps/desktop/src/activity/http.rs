@@ -39,6 +39,11 @@ fn transport_error(error: Error) -> Reply {
     };
     match error {
         Error::Connect(_) | Error::Dns(_) | Error::Tls(_) => Reply::ServerUnavailable,
+        Error::InvalidResponse(message)
+            if message == "unexpected EOF while reading response headers" =>
+        {
+            Reply::ServerUnavailable
+        }
         Error::Io(err)
             if matches!(
                 err.kind(),
