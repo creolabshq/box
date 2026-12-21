@@ -369,7 +369,7 @@ impl BoxApp {
             (thread.machine.clone(), thread.id.clone()),
             crate::view::rejection(thread),
         );
-        let unstarted = rejection.clone();
+        let unstarted = connection.direct_link.then(|| rejection.clone());
         let launcher = self.activity.launcher.clone();
         let check = launcher.clone();
         if !self.activity_task(
@@ -381,7 +381,7 @@ impl BoxApp {
                 tx.instant();
             },
         ) {
-            self.launched(Some(unstarted), tx);
+            self.launched(unstarted, tx);
         }
     }
 
