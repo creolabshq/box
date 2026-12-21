@@ -4,7 +4,7 @@ mod oauth;
 mod store;
 
 use crate::{BoxApp, Page};
-use box_core::activity::{Failure, Machine, MainThread, board, list, next_change};
+use box_core::activity::{Card, Failure, Machine, MainThread, Status, board, list, next_change};
 use rune::{Chord, ChordKey, ChordMod, KeyEvent, Tx, WakeKey, prefs::Prefs};
 use rune_base64::URL_SAFE_NO_PAD;
 use rune_http::{Scheme, Url};
@@ -108,20 +108,32 @@ pub fn entry_key(thread: &MainThread) -> String {
     format!("thread-{machine}.{id}")
 }
 
+#[derive(PartialEq)]
+struct Entry {
+    key: String,
+    status: Status,
+    last_known: bool,
+}
+
 impl Connection {
     pub fn machines(&self) -> impl Iterator<Item = &Machine> {
         std::iter::once(&self.this_mac).chain(&self.linked)
     }
 
-    fn order(&self, view: View, at: i64) -> Vec<String> {
+    fn order(&self, view: View, at: i64) -> Vec<Entry> {
         let columns = board(self.machines(), at);
+        let entry = |card: &Card| Entry {
+            key: entry_key(card.thread),
+            status: card.thread.status,
+            last_known: card.last_known.is_some(),
+        };
         match view {
             View::Kanban => columns
                 .iter()
                 .flat_map(|column| &column.cards)
-                .map(|card| entry_key(card.thread))
+                .map(entry)
                 .collect(),
-            View::List => list(&columns).map(|card| entry_key(card.thread)).collect(),
+            View::List => list(&columns).map(entry).collect(),
         }
     }
 
@@ -140,14 +152,18 @@ impl Connection {
         if let Some(order) = previous
             && let Some(index) = order
                 .iter()
-                .position(|key| Some(key.as_str()) == tx.focused())
+                .position(|entry| Some(entry.key.as_str()) == tx.focused())
         {
-            let present: HashSet<_> = self.order(view, now).into_iter().collect();
+            let current = self.order(view, now);
+            if current.get(..=index) == Some(&order[..=index]) {
+                return;
+            }
+            let present: HashSet<_> = current.into_iter().map(|entry| entry.key).collect();
             let target = order[index..]
                 .iter()
                 .chain(order[..index].iter().rev())
-                .find(|key| present.contains(*key))
-                .map_or(view.key(), String::as_str);
+                .find(|entry| present.contains(&entry.key))
+                .map_or(view.key(), |entry| &entry.key);
             tx.focus(target, tx.focus_visible());
             tx.scroll_into_view(target);
         }

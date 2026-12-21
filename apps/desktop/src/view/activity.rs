@@ -226,11 +226,7 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
         col().w_full().padding(16.).children(empty)
     } else {
         let entries = match activity.view {
-            View::Kanban => el()
-                .auto_fit_columns(184.)
-                .gap(10.)
-                .directional_focus()
-                .children(columns.iter().map(|column| lane(column, k))),
+            View::Kanban => kanban(&columns, k, cx),
             View::List => entries(
                 col().gap(6.),
                 list(&columns),
@@ -282,6 +278,44 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
         }))
         .child(el().h(1.).w_full().fill(c.border_muted))
         .child(content)
+}
+
+fn kanban(columns: &[Column], k: &Kit, cx: &Cx<BoxApp>) -> El {
+    let lanes: Vec<_> = columns
+        .iter()
+        .map(|column| {
+            let top = cx.layout_with(column.status.label(), |rect| rect[1]);
+            let keys: Vec<_> = column
+                .cards
+                .iter()
+                .map(|card| entry_key(card.thread))
+                .collect();
+            (top, keys)
+        })
+        .collect();
+    el().auto_fit_columns(184.)
+        .gap(10.)
+        .children(columns.iter().map(|column| lane(column, k)))
+        .on_key_preview(move |_: &mut BoxApp, event: &KeyEvent, tx: &mut Tx| {
+            let step = match (&event.key, event.mods) {
+                (Key::Left, Mods::NONE) => -1,
+                (Key::Right, Mods::NONE) => 1,
+                _ => return false,
+            };
+            for (index, (top, keys)) in lanes.iter().enumerate() {
+                if let Some(place) = keys
+                    .iter()
+                    .position(|key| Some(key.as_str()) == tx.focused())
+                    && let Some(adjacent) = index.checked_add_signed(step)
+                    && let Some((other_top, cards)) = lanes.get(adjacent)
+                    && top == other_top
+                {
+                    tx.focus(&cards[place.min(cards.len() - 1)], true);
+                    break;
+                }
+            }
+            true
+        })
 }
 
 fn lane(column: &Column, k: &Kit) -> El {

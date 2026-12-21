@@ -693,6 +693,8 @@ fn cards_and_rows_are_reachable_by_keyboard_in_both_appearances_and_widths() {
     press(&mut app, Key::Down);
     press(&mut app, Key::Left);
     assert_eq!(focused(&app), order[2]);
+    press(&mut app, Key::Right);
+    assert_eq!(focused(&app), order[2]);
     press(&mut app, Key::Up);
     press(&mut app, Key::Left);
     assert_eq!(focused(&app), order[0]);

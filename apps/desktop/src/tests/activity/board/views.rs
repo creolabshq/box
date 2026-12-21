@@ -191,6 +191,39 @@ fn cedar_keeps_its_own_focus_and_last_known_entries_in_both_views() {
 }
 
 #[test]
+fn an_unchanged_check_leaves_the_scroll_position_alone() {
+    let t3 = T3::new();
+    let mut app = connect(&t3, Prefs::memory());
+    app.set_viewport((460., 400.), 1.);
+    app.set_wall_time(UNIX_EPOCH + Duration::from_millis(NOW as u64 + 45_000));
+    let threads = json!([
+        thread("trail", "field-guide", "Index trail maps", "running", NOW),
+        thread("dial", "pocket-radio", "Tune the dial", "waiting", NOW),
+        thread("proof", "almanac", "Print the proof", "failed", NOW),
+    ]);
+    t3.check(&mut app, "dev-grant", projects(), threads.clone());
+    wait(&mut app, |app| (cards(app).len() == 3).then_some(()));
+    click(&mut app, "activity");
+    press(&mut app, Key::Down);
+    let first = focused(&app);
+    app.wheel(240., 240., -800.);
+    app.frame(0.);
+    app.settle_all();
+    let top = |app: &App| app.find_by_role("button", &first).unwrap().rect[1];
+    let before = top(&app);
+    assert!(before < 0.);
+    app.frame(30.);
+    t3.check(&mut app, "dev-grant", projects(), threads);
+    wait(&mut app, |app| {
+        app.find_by_role("text", &format!("Checked {}", when(NOW + MINUTE)))
+            .ok()
+    });
+    app.settle_all();
+    assert_eq!(focused(&app), first);
+    assert_eq!(top(&app), before);
+}
+
+#[test]
 fn checks_keep_focus_on_the_thread_then_its_neighbors_then_the_switch() {
     for view in ["kanban", "list"] {
         let t3 = T3::new();
