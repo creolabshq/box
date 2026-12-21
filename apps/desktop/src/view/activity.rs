@@ -371,7 +371,7 @@ fn card(card: &Card, direct_link: bool, k: &Kit) -> El {
             c.bg_base
         })
         .child(content)
-        .on_press(move |app: &mut BoxApp, _: &mut Tx| app.open_thread(&machine, &id));
+        .on_press(move |app: &mut BoxApp, tx: &mut Tx| app.open_thread(&machine, &id, tx));
     k.focus_ring(
         k.interactive(entry),
         super::theme::FOCUS.width,
