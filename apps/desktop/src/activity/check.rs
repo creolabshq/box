@@ -77,11 +77,14 @@ fn links(data: &Value, local: &str) -> Links {
         .iter()
         .filter_map(|row| {
             let id = machine_id(row)?;
+            let status = row["status"].as_str();
             if !seen.insert(id) {
-                expired.remove(id);
+                if status != Some("expired") {
+                    expired.remove(id);
+                }
                 return None;
             }
-            let link = match row["status"].as_str()? {
+            let link = match status? {
                 "reachable" => Link::Reachable(time(&row["expiresAt"])?),
                 "unreachable" => Link::Unreachable(time(&row["expiresAt"])?),
                 "expired" => {

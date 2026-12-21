@@ -338,7 +338,7 @@ fn lost_discovery_keeps_both_results_but_link_expiry_or_removal_forgets_cedar() 
 }
 
 #[test]
-fn an_unusable_link_list_keeps_this_mac_checking_without_forgetting_cedar() {
+fn incomplete_link_lists_keep_this_mac_checking_and_retain_cedar_until_expiry() {
     let t3 = T3::new();
     let mut app = connect(&t3, Prefs::memory());
     t3.call(&mut app, TOKEN, "t3_environment_links")
@@ -367,7 +367,11 @@ fn an_unusable_link_list_keeps_this_mac_checking_without_forgetting_cedar() {
     );
     let last = format!("Last known {}. {}", when(NOW), cards(&app)[0]);
     app.frame(30.);
-    discover(&t3, &mut app, json!({"environmentId":CEDAR}));
+    t3.call(&mut app, TOKEN, "t3_environment_links")
+        .reply(json!({
+            "environmentId": MAC,
+            "links": [cedar("expired", NOW + DAY), cedar("reachable", NOW + DAY)]
+        }));
     let mac = t3.call(&mut app, TOKEN, "t3_project_list");
     assert!(mac.arguments.get("environmentId").is_none());
     complete(&t3, &mut app, mac, json!([trail("completed")]));
@@ -381,7 +385,11 @@ fn an_unusable_link_list_keeps_this_mac_checking_without_forgetting_cedar() {
     t3.call(&mut app, TOKEN, "t3_environment_links")
         .reply(json!({
             "environmentId": MAC,
-            "links": [{"environmentId": "fern"}, cedar("expired", NOW + DAY)]
+            "links": [
+                {"environmentId": "fern"},
+                cedar("expired", NOW + DAY),
+                cedar("expired", NOW + DAY)
+            ]
         }));
     let mac = t3.call(&mut app, TOKEN, "t3_project_list");
     assert!(mac.arguments.get("environmentId").is_none());
