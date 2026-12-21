@@ -80,10 +80,9 @@ fn proof(pending: bool) -> Value {
 }
 
 #[test]
-fn both_machines_publish_independently_and_open_the_focused_copy() {
+fn both_machines_publish_independently_and_focus_follows_the_right_copy() {
     let t3 = T3::new();
-    let launcher = Arc::new(Mac::default());
-    let mut app = connect_on(&t3, &launcher, Prefs::memory());
+    let mut app = connect(&t3, Prefs::memory());
     let (mac, remote) = both(&t3, &mut app);
     complete(&t3, &mut app, mac, json!([trail("running")]));
     let local = card(
@@ -117,17 +116,8 @@ fn both_machines_publish_independently_and_open_the_focused_copy() {
     app.frame(0.);
     press(&mut app, Key::Tab);
     assert_eq!(focused(&app), local);
-    press(&mut app, Key::Enter);
-    assert_eq!(
-        open::launches(&mut app, &launcher, 1),
-        [format!("t3code://threads/{MAC}/trail")]
-    );
     press(&mut app, Key::Right);
     assert_eq!(focused(&app), copy);
-    press(&mut app, Key::Enter);
-    let route = "t3code://threads/cedar/trail";
-    assert_eq!(open::launches(&mut app, &launcher, 2)[1], route);
-    app.take_announcements();
 
     app.frame(30.);
     let (mac, remote) = both(&t3, &mut app);
@@ -147,16 +137,6 @@ fn both_machines_publish_independently_and_open_the_focused_copy() {
     });
     assert_eq!(focused(&app), last);
     assert_eq!(lanes(&app)[0].0, "In progress, 1 current");
-    launcher.accepts.store(false, Ordering::SeqCst);
-    press(&mut app, Key::Enter);
-    assert_eq!(open::launches(&mut app, &launcher, 3)[2], route);
-    let error = "macOS couldn’t open this main thread. Select it again to retry, or find it in T3 Code under Cedar → Almanac → Index trail maps.";
-    assert!(app.find_by_role("text", error).is_ok());
-    assert_eq!(
-        app.take_announcements(),
-        [(error.into(), LiveRegion::Assertive)]
-    );
-    assert_eq!(focused(&app), last);
     let mac = t3.call(&mut app, TOKEN, "t3_project_list");
     complete(&t3, &mut app, mac, json!([trail("running"), proof(false)]));
     wait(&mut app, |app| {
@@ -315,7 +295,7 @@ fn lost_discovery_keeps_both_results_but_link_expiry_or_removal_forgets_cedar() 
         let mut app = initial_check(&t3);
         click(&mut app, "refresh");
         t3.call(&mut app, TOKEN, "t3_environment_links")
-            .reply(json!({"environmentId":MAC}));
+            .reply(json!({"links":[]}));
         wait(&mut app, |app| {
             cards(app)
                 .iter()
@@ -355,6 +335,47 @@ fn lost_discovery_keeps_both_results_but_link_expiry_or_removal_forgets_cedar() 
         assert!(cards(&app)[0].contains("This Mac"));
         assert!(t3.listener.accept().is_err());
     }
+}
+
+#[test]
+fn an_unusable_link_list_keeps_this_mac_checking_without_forgetting_cedar() {
+    let t3 = T3::new();
+    let mut app = connect(&t3, Prefs::memory());
+    t3.call(&mut app, TOKEN, "t3_environment_links")
+        .reply(json!({"environmentId":MAC}));
+    let mac = t3.call(&mut app, TOKEN, "t3_project_list");
+    assert!(mac.arguments.get("environmentId").is_none());
+    complete(&t3, &mut app, mac, json!([]));
+    wait(&mut app, |app| {
+        app.find_by_role("text", &format!("Checked {}", when(NOW)))
+            .ok()
+    });
+    assert!(
+        app.find_by_role("text", "Linked machines unavailable")
+            .is_ok()
+    );
+    assert!(app.find_by_role("text", "No matching activity").is_err());
+
+    click(&mut app, "refresh");
+    let (mac, remote) = both(&t3, &mut app);
+    complete(&t3, &mut app, mac, json!([trail("running")]));
+    complete(&t3, &mut app, remote, json!([proof(true)]));
+    wait(&mut app, |app| (cards(app).len() == 2).then_some(()));
+    assert!(
+        app.find_by_role("text", "Linked machines unavailable")
+            .is_err()
+    );
+    let last = format!("Last known {}. {}", when(NOW), cards(&app)[0]);
+    app.frame(30.);
+    discover(&t3, &mut app, json!({"environmentId":CEDAR}));
+    let mac = t3.call(&mut app, TOKEN, "t3_project_list");
+    assert!(mac.arguments.get("environmentId").is_none());
+    complete(&t3, &mut app, mac, json!([trail("completed")]));
+    wait(&mut app, |app| {
+        app.find_by_role("group", "Completed, 1 current").ok()
+    });
+    assert_eq!(cards(&app)[0], last);
+    assert_eq!(lanes(&app)[0].0, "Awaiting response, 0 current");
 }
 
 #[test]

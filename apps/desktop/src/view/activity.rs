@@ -213,18 +213,24 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
         .gap(12.)
         .center_y()
         .children(machines)
+        .children(connection.links_unavailable.then(|| {
+            text("Linked machines unavailable")
+                .font(k.ty.text_small)
+                .color(c.text_muted)
+        }))
         .child(el().grow(1.))
         .child(action(k, "manage", "Manage connection", false).on_press(BoxApp::manage_connection));
     let columns = board(connection.machines(), now);
     let content = if columns.is_empty() {
-        let empty = connection
-            .machines()
-            .all(|machine| matches!(machine.state(now), State::Checked(_) | State::LinkExpired))
-            .then(|| {
-                text("No matching activity")
-                    .font(k.ty.body)
-                    .color(c.text_muted)
-            });
+        let empty = (!connection.links_unavailable
+            && connection.machines().all(|machine| {
+                matches!(machine.state(now), State::Checked(_) | State::LinkExpired)
+            }))
+        .then(|| {
+            text("No matching activity")
+                .font(k.ty.body)
+                .color(c.text_muted)
+        });
         col().w_full().padding(16.).children(empty)
     } else {
         let entries = match activity.view {

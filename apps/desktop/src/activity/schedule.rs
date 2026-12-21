@@ -1,6 +1,6 @@
 use super::{
     BoxApp, Removal, Screen, TIMER, View,
-    check::{self, Error, Target},
+    check::{self, Discovery, Error, Target},
     entry_key,
     oauth::{self, Grant},
 };
@@ -101,6 +101,7 @@ pub struct Connection {
     pub remembered: Option<String>,
     pub direct_link: bool,
     pub rejected: Option<(String, String)>,
+    pub links_unavailable: bool,
     expires: f64,
     next_check: f64,
     next_change: Option<i64>,
@@ -117,6 +118,7 @@ impl Connection {
             remembered: None,
             direct_link: false,
             rejected: None,
+            links_unavailable: false,
             next_check: now,
             next_change: None,
             discovering: false,
@@ -233,18 +235,25 @@ impl Connection {
         }
     }
 
-    fn replace_sources(&mut self, targets: Vec<Target>, now: i64) {
+    fn replace_sources(&mut self, discovery: Discovery, now: i64) {
+        if self.sources[0].id != discovery.local.id {
+            self.sources.retain(|s| s.id != discovery.local.id);
+            self.sources[0] = Source::new(discovery.local);
+        }
+        self.sources[0].machine.set_link(Link::Local, now);
+        self.links_unavailable = discovery.links.is_none();
+        let Some(links) = discovery.links else {
+            return;
+        };
         let mut previous: HashMap<_, _> = self
             .sources
-            .drain(..)
+            .drain(1..)
             .map(|source| (source.id.clone(), source))
             .collect();
-        for target in targets {
+        for target in links {
             let link = target.link;
             let mut source = match previous.remove(&target.id) {
-                Some(mut source)
-                    if (source.machine.link() == Link::Local) == (link == Link::Local) =>
-                {
+                Some(mut source) => {
                     source.machine.name = target.label;
                     source
                 }
@@ -296,7 +305,7 @@ impl BoxApp {
         changed
     }
 
-    fn discovered(&mut self, result: Result<Vec<Target>, Error>, tx: &mut Tx) {
+    fn discovered(&mut self, result: Result<Discovery, Error>, tx: &mut Tx) {
         let name = self.activity.name();
         let Screen::Connected(connection) = &mut self.activity.screen else {
             return;
@@ -307,14 +316,18 @@ impl BoxApp {
         connection.discovering = false;
         let view = self.activity.view;
         connection.advance(tx.clock(), view, tx);
-        let Ok(targets) = result else {
+        let Ok(discovery) = result else {
             return connection.publish(view, tx, Connection::unavailable);
         };
         let now = tx.unix_ms();
         let deadline = tx.clock() + READ_TIMEOUT;
         connection.publish(view, tx, |connection| {
-            connection.replace_sources(targets, now);
+            connection.replace_sources(discovery, now);
             for source in &mut connection.sources {
+                if connection.links_unavailable && source.machine.link() != Link::Local {
+                    source.fail(Failure::Unavailable);
+                    continue;
+                }
                 source.check(
                     self.handle.clone(),
                     name,

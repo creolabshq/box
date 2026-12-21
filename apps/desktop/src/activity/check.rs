@@ -32,12 +32,23 @@ impl Target {
     }
 }
 
-pub fn discover(name: &str, grant: &Grant, attempt: &Weak<()>) -> Result<Vec<Target>, Error> {
+pub struct Discovery {
+    pub local: Target,
+    pub links: Option<Vec<Target>>,
+}
+
+pub fn discover(name: &str, grant: &Grant, attempt: &Weak<()>) -> Result<Discovery, Error> {
     if attempt.strong_count() == 0 || oauth::now() >= grant.expires {
         return Err(Error::Unauthorized);
     }
     match http::call(name, grant, 1, "t3_environment_links", json!({})) {
-        Reply::Data(data) => targets(&data).ok_or(Error::Failed(Failure::Unavailable)),
+        Reply::Data(data) => {
+            let id = machine_id(&data).ok_or(Error::Failed(Failure::Unavailable))?;
+            Ok(Discovery {
+                local: Target::local(id),
+                links: links(&data, id),
+            })
+        }
         Reply::Unauthorized => Err(Error::Unauthorized),
         Reply::Failed | Reply::Unavailable | Reply::ServerUnavailable => {
             Err(Error::Failed(Failure::Unavailable))
@@ -45,19 +56,18 @@ pub fn discover(name: &str, grant: &Grant, attempt: &Weak<()>) -> Result<Vec<Tar
     }
 }
 
-fn targets(data: &Value) -> Option<Vec<Target>> {
-    let id = |row: &Value| {
-        row["environmentId"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty())
-            .map(str::to_owned)
-    };
-    let local = id(data)?;
-    let mut targets = vec![Target::local(&local)];
+fn machine_id(row: &Value) -> Option<&str> {
+    row["environmentId"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+}
+
+fn links(data: &Value, local: &str) -> Option<Vec<Target>> {
+    let mut targets = Vec::new();
     let mut seen = HashSet::from([local]);
     for row in data["links"].as_array()? {
-        let id = id(row)?;
-        if !seen.insert(id.clone()) {
+        let id = machine_id(row)?;
+        if !seen.insert(id) {
             return None;
         }
         let label = row["label"].as_str()?.to_owned();
@@ -67,7 +77,11 @@ fn targets(data: &Value) -> Option<Vec<Target>> {
             "expired" => Link::Expired,
             _ => return None,
         };
-        targets.push(Target { id, label, link });
+        targets.push(Target {
+            id: id.to_owned(),
+            label,
+            link,
+        });
     }
     Some(targets)
 }

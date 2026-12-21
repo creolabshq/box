@@ -55,7 +55,9 @@ to check now. Each machine shows the date and time of its last complete
 check. If a check fails or 60 seconds pass without a complete check, Box
 moves that machine’s entries to **Last known** and excludes them from the
 counts. These entries appear at the end of their column or at the end of
-List. If a link expires or is removed, Box clears that machine’s activity.
+List. If Box can identify this Mac but cannot read the list of linked
+machines, it keeps checking this Mac and marks earlier remote results
+**Last known**. If a link expires or is removed, Box clears that machine’s activity.
 Box only lists machines, projects and threads. It does not read messages.
 
 Click a card or row, press Return or use VoiceOver to open that main
