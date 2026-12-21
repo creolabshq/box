@@ -23,7 +23,7 @@ use std::{
     thread,
 };
 pub use store::Credentials;
-use store::{Access, Removal, Store};
+use store::{Access, Interaction, Removal, Store};
 
 const TIMER: WakeKey = WakeKey::new(4);
 const VIEW: &str = "activityView";
@@ -298,6 +298,14 @@ impl Activity {
 
 impl BoxApp {
     pub fn restore_connection(&mut self, tx: &mut Tx) {
+        self.load_connection(Interaction::Silent, tx);
+    }
+
+    pub fn retry_connection(&mut self, tx: &mut Tx) {
+        self.load_connection(Interaction::UserInitiated, tx);
+    }
+
+    fn load_connection(&mut self, interaction: Interaction, tx: &mut Tx) {
         let store = self.activity.store.clone();
         let results = self.activity.results.clone();
         let launcher = self.activity.launcher.clone();
@@ -314,7 +322,7 @@ impl BoxApp {
         let erased = pending.is_none() || results.clear().is_ok();
         if !self.activity_task(
             move |_| {
-                let result = store.load(pending, now);
+                let result = store.load(pending, now, interaction);
                 let (erased, saved) = match &result {
                     Ok(Access::Active(grant)) => (erased, results.load(grant, now, None).ok()),
                     Ok(Access::None | Access::Reconnect(_)) if pending.is_none() => {
@@ -408,7 +416,13 @@ impl BoxApp {
         if revoke.is_some() {
             self.activity.begin_grant_request();
         }
-        self.restore_connection(tx);
+        self.load_connection(
+            match removal {
+                Removal::Disconnect => Interaction::UserInitiated,
+                Removal::Reconnect => Interaction::Silent,
+            },
+            tx,
+        );
         if let Some(grant) = revoke
             && !Self::background(
                 self.handle.clone(),

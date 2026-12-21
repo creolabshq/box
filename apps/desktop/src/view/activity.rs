@@ -108,13 +108,13 @@ pub fn page(activity: &Activity, k: &Kit, cx: &Cx<BoxApp>) -> El {
         Screen::CleanupFailed => body
             .child(heading("Couldn’t finish removing access"))
             .child(alert(k, "Unlock Keychain and make sure Box can update its files in Application Support. Retry before quitting or saved access and activity may return.").key("cleanup-warning"))
-            .child(action(k, "retry", "Retry", true).on_press(BoxApp::restore_connection)),
+            .child(action(k, "retry", "Retry", true).on_press(BoxApp::retry_connection)),
         Screen::Locked => body
-            .child(heading("Keychain unavailable"))
+            .child(heading("Keychain access needed"))
             .child(paragraph(
-                "Unlock or set up your local Keychain, then try again.",
+                "Box needs Keychain access to check your T3 Code connection. When you retry, macOS may ask for permission.",
             ))
-            .child(action(k, "retry", "Retry", true).on_press(BoxApp::restore_connection)),
+            .child(action(k, "retry", "Retry", true).on_press(BoxApp::retry_connection)),
         Screen::Connected(connection) => body
             .child(heading("Manage connection"))
             .child(address(&connection.grant.server))

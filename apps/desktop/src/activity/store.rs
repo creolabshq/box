@@ -3,7 +3,15 @@ use super::{
     oauth::{self, Grant},
 };
 use rune_json::{json, to_vec};
-use std::sync::Arc;
+use security_framework::os::macos::keychain::SecKeychain;
+use std::sync::{Arc, Mutex};
+
+static KEYCHAIN: Mutex<()> = Mutex::new(());
+
+pub enum Interaction {
+    Silent,
+    UserInitiated,
+}
 
 pub trait Credentials: Send + Sync {
     fn read(&self, service: &str) -> Result<Option<Vec<u8>>, ()>;
@@ -31,7 +39,20 @@ pub enum Removal {
 }
 
 impl Store {
-    pub fn load(&self, pending: Option<Removal>, now: i64) -> Result<Access, ()> {
+    pub fn load(
+        &self,
+        pending: Option<Removal>,
+        now: i64,
+        interaction: Interaction,
+    ) -> Result<Access, ()> {
+        let _lock = KEYCHAIN.lock().map_err(|_| ())?;
+        let _silent = if matches!(interaction, Interaction::Silent)
+            && SecKeychain::user_interaction_allowed().map_err(|_| ())?
+        {
+            Some(SecKeychain::disable_user_interaction().map_err(|_| ())?)
+        } else {
+            None
+        };
         if pending == Some(Removal::Disconnect) {
             self.credentials.write(self.service, None)?;
             return Ok(Access::None);
@@ -66,6 +87,7 @@ impl Store {
     }
 
     pub fn save(&self, grant: &Grant) -> Result<(), ()> {
+        let _lock = KEYCHAIN.lock().map_err(|_| ())?;
         let record = json!({
             "server": grant.server.address(),
             "token": &grant.token,

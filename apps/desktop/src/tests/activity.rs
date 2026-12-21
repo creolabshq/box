@@ -25,11 +25,16 @@ struct Vault {
     items: Mutex<HashMap<String, Vec<u8>>>,
     locked: AtomicBool,
     read_only: AtomicBool,
+    needs_approval: AtomicBool,
 }
 
 impl Credentials for Vault {
     fn read(&self, service: &str) -> Result<Option<Vec<u8>>, ()> {
-        if self.locked.load(Ordering::SeqCst) {
+        if self.locked.load(Ordering::SeqCst)
+            || self.needs_approval.load(Ordering::SeqCst)
+                && !security_framework::os::macos::keychain::SecKeychain::user_interaction_allowed()
+                    .unwrap()
+        {
             return Err(());
         }
         Ok(self.items.lock().unwrap().get(service).cloned())
@@ -486,6 +491,25 @@ fn approval_saves_only_this_editions_grant_and_reuses_it_on_relaunch() {
     assert!(vault.read(DEV.1).unwrap().is_none());
     assert!(vault.read(BOX.1).unwrap().is_some());
     assert!(desktop(DEV, &vault).find("t3").is_some());
+}
+
+#[test]
+fn relaunch_waits_for_explicit_keychain_approval_only_when_needed() {
+    let t3 = T3::new();
+    let vault = Arc::new(Vault::default());
+    let mut app = desktop(DEV, &vault);
+    issue(t3.exchange(&mut app, DEV.0), "dev-grant");
+    t3.check(&mut app, "dev-grant", json!([]), json!([]));
+    drop(app);
+
+    vault.needs_approval.store(true, Ordering::SeqCst);
+    let mut app = desktop(DEV, &vault);
+    assert!(app.find("retry").is_some());
+    assert!(t3.listener.accept().is_err());
+    press(&mut app, Key::Enter);
+    t3.check(&mut app, "dev-grant", json!([]), json!([]));
+    assert!(app.find("manage").is_some());
+    assert!(app.take_url_requests().is_empty());
 }
 
 #[test]

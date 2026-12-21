@@ -30,6 +30,10 @@ Open **Manage connection** to see the server and expiry date or to
 grants in the local Keychain. If Box cannot confirm revocation, revoke that
 edition’s entry in T3 Code under **Settings → Sharing & access**.
 
+Box restores access silently at launch. If Keychain needs permission,
+open **Agent activity** and select **Retry** to let macOS ask. Until
+then, Box leaves the saved grant in Keychain and pauses activity checks.
+
 ## See main threads across machines
 
 After you connect, **Agent activity** shows the main threads of all
