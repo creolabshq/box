@@ -423,6 +423,30 @@ fn paste_over_selection_preserves_bytes_and_undo() {
 }
 
 #[test]
+fn segment_selection_glides_on_click_and_lands_at_once_with_keys_or_reduced_motion() {
+    let mut app = open_tool();
+    let rect = |app: &Runtime<BoxApp>, key: &str| app.presented(key).unwrap().0;
+    let selection = |app: &Runtime<BoxApp>| rect(app, "Direction-pill");
+    let start = rect(&app, "encode");
+    let end = rect(&app, "decode");
+    assert_eq!(selection(&app), start);
+    click(&mut app, "decode");
+    app.frame(0.06);
+    let mid = selection(&app);
+    assert!(start[0] < mid[0] && mid[0] < end[0], "{mid:?}");
+    assert!(mid[2] > start[2]);
+    app.frame(1.);
+    assert_eq!(selection(&app), end);
+    app.focus_by_role("radio", "Decode");
+    press(&mut app, Key::Left);
+    assert_eq!(selection(&app), start);
+    app.set_system_reduced_motion(true);
+    app.frame(0.);
+    click(&mut app, "decode");
+    assert_eq!(selection(&app), end);
+}
+
+#[test]
 fn direction_change_keeps_the_input_and_converts_it_again() {
     let mut app = open_tool();
     app.paste("Zg==");

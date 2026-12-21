@@ -8,8 +8,8 @@ pub use activity::rejection;
 use box_core::base64::{Direction, Error};
 use rune::edit::TextSubstitutions;
 use rune::{
-    Color, ColorScheme, Cx, El, FocusGroupAxis, Icon, LiveRegion, ScrollSpec, Shadow, Tx, col, el,
-    icon, row, text, text_input,
+    Color, ColorScheme, Cx, El, FocusGroupAxis, GridTrack, Icon, LiveRegion, ScrollSpec, Shadow,
+    Spring, Tx, col, el, icon, row, text, text_input,
 };
 use rune_kit::Kit;
 use theme::{FOCUS, PAGE_TITLE, TITLE};
@@ -38,10 +38,16 @@ fn button(k: &Kit, key: &str, label: impl Into<String>) -> El {
 fn primary(k: &Kit, control: El) -> El {
     let c = &k.c;
     k.interactive_with(
-        control.fill(c.bg_accent),
+        tactile_press(control).fill(c.bg_accent),
         c.contrast_hover,
         c.contrast_pressed,
     )
+}
+
+fn tactile_press(control: El) -> El {
+    control
+        .press_scale(0.97)
+        .press_motion(Spring::new(0.14, 0.), Spring::new(0.22, 0.))
 }
 
 fn option(k: &Kit, key: &'static str, label: &'static str, selected: bool) -> El {
@@ -382,7 +388,7 @@ fn header(
         .gap(if compact { 6. } else { 8. })
         .window_drag()
         .children((app.page == Page::Base64).then(|| {
-            button(k, "toggle-drawer", "Toggle Tools drawer")
+            tactile_press(button(k, "toggle-drawer", "Toggle Tools drawer"))
                 .size(32., 32.)
                 .expanded(docked || app.overlay_return.is_some())
                 .help("Toggle Tools drawer (⌘B)")
@@ -475,56 +481,110 @@ fn header(
 
 fn direction(app: &BoxApp, k: &Kit) -> El {
     let choice = |key, label, help, direction| {
-        segment(k, key, label, app.direction == direction)
+        let control = button(k, key, label)
             .help(help)
-            .on_press(move |app: &mut BoxApp, tx: &mut Tx| app.set_direction(direction, tx))
+            .on_press(move |app: &mut BoxApp, tx: &mut Tx| app.set_direction(direction, tx));
+        (label, app.direction == direction, control)
     };
-    segments(k, "Direction")
-        .child(choice("encode", "Encode", "Encode (⌘E)", Direction::Encode))
-        .child(choice("decode", "Decode", "Decode (⌘D)", Direction::Decode))
+    segments(
+        k,
+        "Direction",
+        [
+            choice("encode", "Encode", "Encode (⌘E)", Direction::Encode),
+            choice("decode", "Decode", "Decode (⌘D)", Direction::Decode),
+        ],
+    )
 }
 
-fn segment(k: &Kit, key: &'static str, name: &'static str, selected: bool) -> El {
+fn segments<const N: usize>(
+    k: &Kit,
+    label: &'static str,
+    choices: [(&'static str, bool, El); N],
+) -> El {
     let c = &k.c;
-    let segment = button(k, key, name)
-        .role("radio")
-        .checked(selected)
-        .focus_selected(selected)
-        .keyboard_focus_only()
-        .preserve_focus_on_press(true)
-        .h(28.)
-        .px(12.)
-        .child(
-            text(name)
-                .font(k.ty.small_medium)
-                .color(if selected { c.text_base } else { c.text_faint })
-                .a11y_hidden(),
-        );
-    if !selected {
-        return segment;
-    }
-    segment
-        .fill(c.bg_button_neutral)
-        .border(1., c.border_base)
-        .box_shadow(Shadow {
-            y: 1.,
-            blur: 2.,
-            color: Color::BLACK.alpha(0.14),
-            ..Shadow::default()
-        })
-}
-
-fn segments(k: &Kit, label: &'static str) -> El {
-    row()
+    let tracks = choices.each_ref().map(|(name, _, _)| {
+        let width = rune::text::measure(name, &[], k.ty.small_medium, None)
+            .0
+            .ceil();
+        GridTrack::new(width + 24., 1.)
+    });
+    let mut group = row()
+        .key(label)
         .role("radiogroup")
         .label(label)
         .focus_group()
         .focus_group_axis(FocusGroupAxis::Horizontal)
+        .grid_columns(&tracks)
         .padding(3.)
         .gap(2.)
         .radius(100.)
-        .border(1., k.c.border_muted)
-        .fill(k.c.surface_weak)
+        .border(1., c.border_muted)
+        .fill(c.surface_weak);
+    if let Some(index) = choices.iter().position(|(_, selected, _)| *selected) {
+        group = group.child(
+            selection(k)
+                .key(format!("{label}-pill"))
+                .grid_place(index, 1, 0, 1),
+        );
+    }
+    group.children(
+        choices
+            .into_iter()
+            .enumerate()
+            .map(|(i, (name, selected, control))| {
+                control
+                    .grid_place(i, 1, 0, 1)
+                    .role("radio")
+                    .checked(selected)
+                    .focus_selected(selected)
+                    .keyboard_focus_only()
+                    .preserve_focus_on_press(true)
+                    .on_key_preview(|_: &mut BoxApp, _: &rune::KeyEvent, tx: &mut Tx| {
+                        tx.instant();
+                        false
+                    })
+                    .h(28.)
+                    .hover(Color::TRANSPARENT)
+                    .hover_group()
+                    .child(
+                        text(name)
+                            .font(k.ty.small_medium)
+                            .color(if selected { c.text_base } else { c.text_faint })
+                            .group_color(c.text_base)
+                            .a11y_hidden(),
+                    )
+            }),
+    )
+}
+
+fn selection(k: &Kit) -> El {
+    const LEAD: Spring = Spring::new(0.11, 0.);
+    const TRAIL: Spring = Spring::new(0.28, 0.);
+    let (contact, lift) = if k.dark { (0.36, 0.20) } else { (0.08, 0.06) };
+    el().h(28.)
+        .radius(100.)
+        .fill(if k.dark {
+            Color::WHITE.alpha(0.14)
+        } else {
+            k.c.bg_button_neutral
+        })
+        .border_gradient(0.5, k.c.border_strong, k.c.border_base)
+        .box_shadow(Shadow {
+            y: 2.,
+            blur: 5.,
+            color: Color::BLACK.alpha(lift),
+            ..Shadow::default()
+        })
+        .box_shadow(Shadow {
+            y: 1.,
+            blur: 1.5,
+            color: Color::BLACK.alpha(contact),
+            ..Shadow::default()
+        })
+        .a11y_hidden()
+        .animated_changes()
+        .motion(LEAD)
+        .lead(LEAD, TRAIL)
 }
 
 fn editor(app: &BoxApp, k: &Kit) -> El {

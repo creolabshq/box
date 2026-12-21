@@ -1,6 +1,6 @@
 mod thread;
 
-use super::{button, icons, primary, segment, segments, theme::TITLE};
+use super::{button, icons, primary, segments, tactile_press, theme::TITLE};
 use crate::{
     BoxApp,
     activity::{Activity, Connection, Screen, Server, View, entry_key},
@@ -13,7 +13,12 @@ use rune::{
 use rune_kit::{Kit, Placement, Popover, TextInput};
 
 pub fn switch(view: View, k: &Kit) -> El {
-    segments(k, "View")
+    let choices = [View::Kanban, View::List].map(|choice| {
+        let control = button(k, choice.key(), choice.label())
+            .on_press(move |app: &mut BoxApp, tx: &mut Tx| app.activity.set_view(choice, tx));
+        (choice.label(), choice == view, control)
+    });
+    segments(k, "View", choices)
         .a11y_value(view.label())
         .on_key_preview(|_: &mut BoxApp, event: &KeyEvent, tx: &mut Tx| {
             if event.mods == Mods::NONE && matches!(event.key, Key::Down | Key::Enter) {
@@ -22,10 +27,6 @@ pub fn switch(view: View, k: &Kit) -> El {
             }
             false
         })
-        .children([View::Kanban, View::List].map(|choice| {
-            segment(k, choice.key(), choice.label(), choice == view)
-                .on_press(move |app: &mut BoxApp, tx: &mut Tx| app.activity.set_view(choice, tx))
-        }))
 }
 
 pub fn page(activity: &Activity, k: &Kit, cx: &Cx<BoxApp>) -> El {
@@ -184,7 +185,9 @@ fn action(k: &Kit, key: &'static str, label: &'static str, is_primary: bool) -> 
         (primary(k, control), c.submit_fg)
     } else {
         (
-            control.fill(c.bg_button_neutral).border(1., c.border_base),
+            tactile_press(control)
+                .fill(c.bg_button_neutral)
+                .border(1., c.border_base),
             c.text_base,
         )
     };
@@ -241,18 +244,22 @@ pub fn inactive_settings(activity: &Activity, k: &Kit, overlays: &mut Vec<El>) -
         _ => Inactive::default(),
     };
     let option = |key, name, value| {
-        segment(k, key, name, value == choice).grow(1.).on_press(
-            move |app: &mut BoxApp, _: &mut Tx| {
-                app.activity.inactive.editing = Some(value);
-                app.activity.inactive.invalid = false;
-            },
-        )
+        let control = button(k, key, name).on_press(move |app: &mut BoxApp, _: &mut Tx| {
+            app.activity.inactive.editing = Some(value);
+            app.activity.inactive.invalid = false;
+        });
+        (name, value == choice, control)
     };
-    let choices = segments(k, LABEL)
-        .w_full()
-        .child(option("hide", "Hide", Inactive::Hide))
-        .child(option("show-for", "Show for", show_for))
-        .child(option("always", "Always show", Inactive::AlwaysShow));
+    let choices = segments(
+        k,
+        LABEL,
+        [
+            option("hide", "Hide", Inactive::Hide),
+            option("show-for", "Show for", show_for),
+            option("always", "Always show", Inactive::AlwaysShow),
+        ],
+    )
+    .w_full();
     let error = "Enter a whole number of days starting at 1.";
     let mut controls = row().w_full().center_y().gap(8.);
     if choice == show_for {

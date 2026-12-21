@@ -217,7 +217,7 @@ to select a page. Press Return on Tools or Base64 to focus the input.
 
 Choose **View › Appearance** to follow macOS or keep Box in Light or Dark
 mode. Box and Box Dev save this preference separately. Both follow the
-macOS **Increase contrast** setting.
+macOS **Increase contrast** and **Reduce motion** settings.
 
 If another app replaces the clipboard during a paste, Box may add or miss
 a leading U+FEFF (byte order mark). Copy the original text again and paste

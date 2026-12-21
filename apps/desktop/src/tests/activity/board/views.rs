@@ -28,6 +28,10 @@ fn switching_views_keeps_the_results_and_the_next_check() {
     press(&mut app, Key::Right);
     assert_view(&app, "List");
     assert_eq!(focused(&app), "List");
+    assert_eq!(
+        app.presented("View-pill").unwrap().0,
+        app.presented("list").unwrap().0
+    );
     assert!(lanes(&app).is_empty());
     assert_eq!(cards(&app), entries);
     assert!(
@@ -44,6 +48,12 @@ fn switching_views_keeps_the_results_and_the_next_check() {
     press(&mut app, Key::Tab);
     assert_eq!(focused(&app), "Refresh");
     click(&mut app, "list");
+    app.frame(0.06);
+    let pill = app.presented("View-pill").unwrap().0;
+    assert!(
+        pill[0] > app.presented("kanban").unwrap().0[0]
+            && pill[0] < app.presented("list").unwrap().0[0]
+    );
     app.frame(14.);
     assert!(t3.listener.accept().is_err());
     app.frame(1.);

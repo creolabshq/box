@@ -224,7 +224,6 @@ impl Activity {
             .to_owned();
         tx.focus(&target, tx.focus_visible());
         tx.scroll_into_view(target);
-        tx.instant();
     }
 
     fn update_direct_link(&mut self, handler: Option<String>) {

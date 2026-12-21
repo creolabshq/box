@@ -26,6 +26,11 @@ items and a visible focus ring on keyboard controls. Pair errors with an
 explanation. The app keeps the Box mark and its original colors.
 The [desktop theme](../../apps/desktop/src/view/theme.rs) defines the UI colors and type sizes.
 
+Box adapts Anomaly’s [segmented control](https://github.com/anomalyco/anomaly-rune-ui/blob/c9924b531c52e0276c602822f04209f1bef3c43f/crates/anomaly-rune-ui/src/segmented.rs)
+and [button press](https://github.com/anomalyco/anomaly-rune-ui/blob/c9924b531c52e0276c602822f04209f1bef3c43f/crates/anomaly-rune-ui/src/motion.rs)
+under the [MIT license](../Rune-LICENSE.txt). The selected segment slides
+on click and moves instantly with the keyboard or Reduce Motion.
+
 The two `box-icon` PNGs are full-bleed exports of the [light](box-icon.svg) and
 [dark](box-icon-dark.svg) SVGs. The ICNS files include the macOS margin and
 rounded tile at each size. Finder uses `box.icns`. The Dock follows Box’s appearance.
