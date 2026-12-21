@@ -1,3 +1,6 @@
+mod open;
+mod views;
+
 use super::*;
 use crate::activity::Screen;
 use rune::LocalTime;
@@ -108,6 +111,19 @@ fn focused(app: &App) -> String {
 fn card(title: &str, status: &str, project: &str, updated: Option<i64>) -> String {
     let activity = updated.map_or("Unknown".into(), when);
     format!("{title}. {status}. {project}, This Mac. Last activity {activity}. Open in T3 Code")
+}
+
+fn assert_view(app: &App, view: &str) {
+    app.find_by_role("radiogroup", "View").unwrap();
+    let radio = app.find_by_role("radio", view).unwrap();
+    assert!(radio.item_selected);
+    let tree = app.accessibility_tree();
+    let (_, node) = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| node.label() == Some("View"))
+        .unwrap();
+    assert_eq!(node.value(), Some(view));
 }
 
 #[test]
@@ -465,15 +481,19 @@ fn failed_checks_never_show_partial_or_outdated_activity_as_current() {
     app.frame(30.);
     let held = t3.call(&mut app, "dev-grant", "t3_environment_links");
     click(&mut app, "refresh");
+    click(&mut app, "activity");
+    press(&mut app, Key::Down);
     thread::sleep(Duration::from_millis(50));
     assert!(t3.listener.accept().is_err());
     app.frame(29.);
     assert_eq!(cards(&app), [current.as_str()]);
+    assert_eq!(focused(&app), current);
     app.frame(1.);
     assert_eq!(
         cards(&app),
         [format!("Last known {}. {current}", when(NOW + 90_000))]
     );
+    assert_eq!(focused(&app), cards(&app)[0]);
     held.reply(json!({"environmentId": MAC, "links": [], "notListed": ""}));
     t3.call(&mut app, "dev-grant", "t3_project_list")
         .reply(json!({"projects": projects(), "nextCursor": null}));
@@ -606,18 +626,23 @@ fn a_main_thread_follows_its_own_status_and_leaves_at_exactly_seven_days() {
     wait(&mut app, |app| {
         (cards(app) == [legend.as_str()]).then_some(())
     });
+    click(&mut app, "activity");
+    press(&mut app, Key::Down);
+    assert_eq!(focused(&app), legend);
     app.frame(0.999);
     assert_eq!(cards(&app).len(), 1);
     app.frame(0.001);
     assert!(cards(&app).is_empty());
+    assert_eq!(focused(&app), "Kanban");
     assert!(app.find_by_role("text", "No matching activity").is_ok());
     assert!(app.take_url_requests().is_empty());
 }
 
 #[test]
-fn every_card_is_reachable_by_keyboard_in_both_appearances_and_widths() {
+fn cards_and_rows_are_reachable_by_keyboard_in_both_appearances_and_widths() {
     let t3 = T3::new();
     let mac = Arc::new(Mac::default());
+    mac.handle_with(None);
     let mut app = connect_on(&t3, &mac, Prefs::memory());
     t3.check(
         &mut app,
@@ -668,58 +693,123 @@ fn every_card_is_reachable_by_keyboard_in_both_appearances_and_widths() {
         x2 > x1 && y1 == y2
     }));
 
-    app.focus_by_role("button", "Manage connection");
+    app.set_viewport((600., 440.), 1.);
     app.frame(0.);
-    press(&mut app, Key::Tab);
+    let wrapped = lanes(&app);
+    assert_eq!(wrapped[0].1[1], wrapped[1].1[1]);
+    assert!(wrapped[2].1[1] > wrapped[1].1[1]);
+    app.focus_by_role("button", &order[1]);
+    press(&mut app, Key::Right);
+    assert_eq!(focused(&app), order[1]);
+    press(&mut app, Key::Down);
+    press(&mut app, Key::Left);
+    assert_eq!(focused(&app), order[2]);
+    press(&mut app, Key::Right);
+    assert_eq!(focused(&app), order[2]);
+    press(&mut app, Key::Up);
+    press(&mut app, Key::Left);
+    assert_eq!(focused(&app), order[0]);
+
+    app.set_titlebar_inset(100.);
     for dark in [false, true] {
         app.set_system_dark(dark);
-        app.frame(0.);
-        for (index, label) in order.iter().enumerate() {
-            if index > 0 {
+        for (width, height) in [(960., 640.), (460., 400.)] {
+            app.set_viewport((width, height), 1.);
+            app.frame(0.);
+            for view in ["Kanban", "List"] {
+                app.click_by_role("radio", view);
+                app.frame(0.);
+                app.settle_all();
+                assert_view(&app, view);
+                let refresh = app.find_by_role("button", "Refresh").unwrap();
+                assert!(refresh.rect[0] + refresh.rect[2] <= width);
+                if view == "Kanban" && width == 460. {
+                    assert!(lanes(&app).windows(2).all(|pair| {
+                        let ([x1, y1, ..], [x2, y2, ..]) = (pair[0].1, pair[1].1);
+                        x1 == x2 && y2 > y1
+                    }));
+                }
+                let elements = app.elements();
+                let rect = |value: &str| {
+                    let label = elements
+                        .iter()
+                        .find(|e| e.text.as_deref() == Some(value))
+                        .unwrap();
+                    let [x, _, w, _] = label.rect;
+                    assert!(
+                        x + w <= width && !label.text_cut && label.text_size.unwrap()[0] <= w + 1.,
+                        "{value} {:?} {:?}",
+                        label.rect,
+                        label.text_size
+                    );
+                    label.rect
+                };
+                for label in [
+                    "Agent activity",
+                    "Kanban",
+                    "List",
+                    "Awaiting response",
+                    "In progress",
+                    "Waiting",
+                    "Direct link unavailable",
+                ] {
+                    assert!(rect(label)[2] > 0.);
+                }
+                if view == "List" && width == 460. {
+                    assert!(rect("Almanac · This Mac")[1] > rect("Review the print proof")[1]);
+                }
+                app.focus_by_role("button", "Manage connection");
+                app.frame(0.);
+                press(&mut app, Key::Tab);
+                for (index, label) in order.iter().enumerate() {
+                    if index > 0 {
+                        press(&mut app, Key::Down);
+                    }
+                    app.settle_all();
+                    let entry = app.find_by_role("button", label).unwrap();
+                    assert!(
+                        entry.focused && entry.focus_visible,
+                        "{view} {width} {label}"
+                    );
+                    assert!(
+                        entry.visible[3] >= entry.rect[3] - 1.,
+                        "{view} {width} {label} {:?} {:?}",
+                        entry.rect,
+                        entry.visible
+                    );
+                }
                 press(&mut app, Key::Down);
+                assert_eq!(focused(&app), order[3]);
+                if width == 460. {
+                    click(&mut app, if view == "List" { "kanban" } else { "list" });
+                    app.settle_all();
+                    let target = app.find_by_role("button", &order[3]).unwrap();
+                    assert!(
+                        target.focused && target.visible[3] >= target.rect[3] - 1.,
+                        "{view} {:?} {:?}",
+                        target.rect,
+                        target.visible
+                    );
+                    click(&mut app, &view.to_lowercase());
+                }
+                if view == "Kanban" && width == 960. {
+                    press(&mut app, Key::Left);
+                    assert_eq!(focused(&app), order[1]);
+                    press(&mut app, Key::Right);
+                    assert_eq!(focused(&app), order[2]);
+                    press(&mut app, Key::Down);
+                }
+                for label in order[..3].iter().rev() {
+                    press(&mut app, Key::Up);
+                    assert_eq!(&focused(&app), label);
+                }
+                press(&mut app, Key::Escape);
+                assert_eq!(focused(&app), view);
             }
-            let card = app.elements().into_iter().find(|e| e.focused).unwrap();
-            assert_eq!(card.label.as_ref(), Some(label));
-            assert!(card.focus_visible);
         }
-        press(&mut app, Key::Down);
-        assert_eq!(focused(&app), order[3]);
-        press(&mut app, Key::Left);
-        assert_eq!(focused(&app), order[1]);
-        press(&mut app, Key::Right);
-        assert_eq!(focused(&app), order[2]);
-        press(&mut app, Key::Enter);
-        press(&mut app, Key::Left);
-        press(&mut app, Key::Left);
-        assert_eq!(focused(&app), order[0]);
-        press(&mut app, Key::Left);
-        assert_eq!(focused(&app), order[0]);
     }
-
-    app.set_viewport((460., 400.), 1.);
-    app.frame(0.);
-    app.settle_all();
-    let stacked = lanes(&app);
-    assert!(stacked.windows(2).all(|pair| {
-        let ([x1, y1, ..], [x2, y2, ..]) = (pair[0].1, pair[1].1);
-        x1 == x2 && y2 > y1
-    }));
-    for label in &order[1..] {
-        press(&mut app, Key::Down);
-        assert_eq!(&focused(&app), label);
-    }
-    for label in order[..3].iter().rev() {
-        press(&mut app, Key::Up);
-        assert_eq!(&focused(&app), label);
-    }
-    let dial = format!("t3code://threads/{MAC}/dial");
-    let launched = wait(&mut app, |_| {
-        let launched = mac.launched();
-        (launched.len() == 2).then_some(launched)
-    });
-    assert_eq!(launched, [dial.clone(), dial]);
+    assert_eq!(mac.checks(), 1);
+    assert!(mac.launched().is_empty());
     assert!(app.take_url_requests().is_empty());
     assert!(t3.listener.accept().is_err());
 }
-
-mod open;

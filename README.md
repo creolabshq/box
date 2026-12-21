@@ -33,26 +33,37 @@ edition’s entry in T3 Code under **Settings → Sharing & access**.
 ## See this Mac’s main threads
 
 After you connect, **Agent activity** shows the main threads of all
-projects on this Mac on one board. **Awaiting response** comes first. Each
-card shows the title, project, machine, any wait reason and the main
-thread’s last activity. Requests, work in progress and waits always show.
+projects on this Mac. Choose **Kanban** to group them by status or
+**List** to see them in rows. Box starts in Kanban. Box and Box Dev each
+remember your last choice.
+
+With the view switch in focus, use Left and Right to change views. Press
+Down or Return to reach the last thread you focused in this session, or
+the first available thread. Use Up and Down to move through threads and
+Left and Right to move between adjacent columns. Escape dismisses a launch
+error or returns focus to the switch.
+
+**Awaiting response** comes first. Each card or row shows the title,
+project, machine, any wait reason and the main thread’s last activity.
+Requests, work in progress and waits always show.
 Box hides other main threads that T3 Code reports as settled. It hides the
 rest 7 days after their last activity, or keeps them when that time is
 unknown. Box does not show subagents.
 
 Box checks every 30 seconds. Select **Refresh** to check now. The time of
-the last complete check shows beside **This Mac**. If a check fails, Box
+the last complete check shows below **This Mac**. If a check fails, Box
 marks the earlier result **Last known** and leaves it out of the counts.
+These entries appear at the end of their column or at the end of List.
 Box only lists machines, projects and threads. It does not read messages.
 
-Click a card, press Return or use VoiceOver to open that main thread in
-T3 Code. Last known cards open the same way. Box builds the link only from
-the machine and thread IDs. If T3 Code is not the app that opens `t3code`
-links on this Mac, cards show **Direct link unavailable** and open nothing.
-Box checks this with each check and again when you select a card. If macOS
-cannot open the link, Box shows the machine, project and title below the
-card so you can find the thread in T3 Code. Select the card again to retry,
-or press Escape to close the message.
+Click a card or row, press Return or use VoiceOver to open that main
+thread in T3 Code. Last known entries open the same way. Box builds the
+link only from the machine and thread IDs. If T3 Code is not the app that
+opens `t3code` links on this Mac, entries show **Direct link unavailable**
+and open nothing. Box verifies this at each check and again on activation.
+If macOS cannot open the link, Box shows the machine, project and title
+below the entry so you can find the thread in T3 Code. Select it again to
+retry or press Escape to close the message.
 
 ## Check for updates
 
