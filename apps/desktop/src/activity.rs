@@ -297,7 +297,7 @@ impl BoxApp {
             move |_| {
                 let result = store.load(pending, now);
                 let (erased, saved) = match &result {
-                    Ok(Access::Active(grant)) => (erased, results.load(grant, now).ok()),
+                    Ok(Access::Active(grant)) => (erased, results.load(grant, now, None).ok()),
                     Ok(Access::None | Access::Reconnect(_)) if pending.is_none() => {
                         (results.clear().is_ok(), None)
                     }

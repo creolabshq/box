@@ -283,7 +283,7 @@ fn block_removal(install: &Installation, t3: &T3) -> (App, Call) {
     (app, mac)
 }
 
-fn retry_cleanup_offline(t3: &T3, app: &mut App) {
+fn retry_storage_offline(t3: &T3, app: &mut App) {
     t3.call(app, TOKEN, "t3_environment_links")
         .request
         .respond(503, "", json!({}));
@@ -320,9 +320,10 @@ fn reopening_retries_removal_and_keeps_a_new_check_after_relinking() {
 
     let mut app = checked(&t3, app);
     assert!(app.find("storage-warning").is_some());
+    assert!(!install.disk(DEV).contains("Cedar"));
     drop((settings, record));
     click(&mut app, "refresh");
-    retry_cleanup_offline(&t3, &mut app);
+    retry_storage_offline(&t3, &mut app);
     drop(app);
 
     let app = install.launch(DEV, NOW + 2 * MINUTE);
@@ -369,12 +370,12 @@ fn a_blocked_cleanup_on_relaunch_keeps_this_mac_and_its_connection_available() {
     assert!(app.find("disconnect").is_some());
     assert!(app.find("storage-warning").is_some());
     click(&mut app, "done");
-    retry_cleanup_offline(&t3, &mut app);
+    retry_storage_offline(&t3, &mut app);
     assert!(!install.disk(DEV).contains("Cedar"));
 }
 
 #[test]
-fn an_unreadable_result_leaves_other_machines_and_disconnect_available() {
+fn an_unreadable_result_survives_an_outage_but_not_a_confirmed_removal() {
     let install = Installation::new("unreadable");
     let t3 = T3::new();
     drop(checked(&t3, install.connect(&t3)));
@@ -383,15 +384,28 @@ fn an_unreadable_result_leaves_other_machines_and_disconnect_available() {
         .map(|e| e.unwrap().path())
         .find(|p| fs::read_to_string(p).unwrap().contains("Cedar"))
         .unwrap();
-    let _file = restrict(&cedar, 0);
+    let file = restrict(&cedar, 0);
     let mut app = install.launch(DEV, NOW + MINUTE);
     assert_eq!(cards(&app).len(), 1);
     assert!(cards(&app)[0].contains("This Mac"));
     assert!(app.find("storage-warning").is_some());
-    assert!(!cedar.exists());
-    let _discovery = t3.call(&mut app, TOKEN, "t3_environment_links");
+    assert!(cedar.exists());
     click(&mut app, "manage");
     assert!(app.find("disconnect").is_some());
+    click(&mut app, "done");
+
+    drop(file);
+    retry_storage_offline(&t3, &mut app);
+    let proof = format!("Last known {}. Review the print proof", when(NOW));
+    assert!(cards(&app).iter().any(|card| card.starts_with(&proof)));
+    drop(app);
+
+    let _file = restrict(&cedar, 0);
+    let mut app = install.launch(DEV, NOW + 2 * MINUTE);
+    t3.links(&mut app, TOKEN);
+    let _mac = t3.call(&mut app, TOKEN, "t3_project_list");
+    assert!(!cedar.exists());
+    assert!(app.find("storage-warning").is_none());
 }
 
 #[test]

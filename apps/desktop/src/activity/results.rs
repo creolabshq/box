@@ -16,7 +16,7 @@ pub struct Saved {
     pub machines: Vec<(String, Machine)>,
     pub discard: HashSet<String>,
     pub cleanup_pending: bool,
-    pub read_failed: bool,
+    pub unreadable: HashSet<String>,
 }
 
 #[derive(Clone)]
@@ -38,6 +38,17 @@ impl Results {
     pub fn filename(&self, grant: &Grant, id: &str) -> String {
         let key = format!("{}\0{}\0{id}", self.edition, grant.server.0);
         hex_lower(&hmac_sha256(grant.token.as_bytes(), key.as_bytes()))
+    }
+
+    pub fn pending(&self) -> io::Result<HashSet<String>> {
+        let Some(dir) = &self.directory else {
+            return Ok(HashSet::new());
+        };
+        match fs::read_to_string(dir.with_extension("pending")) {
+            Ok(names) => Ok(names.lines().map(str::to_owned).collect()),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(HashSet::new()),
+            Err(error) => Err(error),
+        }
     }
 
     pub fn clear(&self) -> io::Result<()> {
@@ -101,29 +112,37 @@ impl Results {
         replace(&path, &bytes)
     }
 
-    pub fn load(&self, grant: &Grant, now: i64) -> io::Result<Saved> {
+    pub fn load(
+        &self,
+        grant: &Grant,
+        now: i64,
+        only: Option<&HashSet<String>>,
+    ) -> io::Result<Saved> {
         let mut saved = Saved::default();
         let Some(dir) = &self.directory else {
             return Ok(saved);
         };
-        let removed = match fs::read_to_string(dir.with_extension("pending")) {
-            Ok(names) => {
-                saved.cleanup_pending = true;
-                names
-            }
-            Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
-            Err(error) => return Err(error),
-        };
+        let removed = self.pending()?;
+        saved.cleanup_pending = !removed.is_empty();
         for entry in files(dir)? {
             let path = entry.path();
-            if !removed.lines().any(|name| entry.file_name() == name)
-                && path.extension().is_none()
-                && entry
-                    .file_type()
-                    .inspect_err(|_| saved.read_failed = true)
-                    .is_ok_and(|kind| kind.is_file())
-                && let Ok(bytes) = fs::read(&path).inspect_err(|_| saved.read_failed = true)
-                && let Some(record) = http::decode(&bytes)
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if only.is_some_and(|names| !names.contains(&name)) {
+                continue;
+            }
+            let kind = entry.file_type();
+            if removed.contains(&name)
+                || path.extension().is_some()
+                || kind.as_ref().is_ok_and(|kind| !kind.is_file())
+            {
+                saved.discard.insert(name);
+                continue;
+            }
+            let Ok(bytes) = kind.and_then(|_| fs::read(&path)) else {
+                saved.unreadable.insert(name);
+                continue;
+            };
+            if let Some(record) = http::decode(&bytes)
                 && record["grantExpires"].as_u64() == Some(grant.expires)
                 && let Some(id) = record["machine"]
                     .as_str()
@@ -133,9 +152,7 @@ impl Results {
             {
                 saved.machines.push((id.to_owned(), machine));
             } else {
-                saved
-                    .discard
-                    .insert(entry.file_name().to_string_lossy().into_owned());
+                saved.discard.insert(name);
             }
         }
         if saved

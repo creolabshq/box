@@ -23,13 +23,6 @@ enum Read {
     Running { deadline: f64, active: Arc<()> },
 }
 
-#[derive(PartialEq)]
-enum Restore {
-    Pending,
-    LinksKnown,
-    Done,
-}
-
 struct Source {
     id: String,
     machine: Machine,
@@ -149,7 +142,8 @@ pub struct Connection {
     unsaved: HashSet<String>,
     discard: HashSet<String>,
     cleanup_pending: bool,
-    restore: Restore,
+    unreadable: Option<HashSet<String>>,
+    links_known: bool,
     pub storage_warning: Option<&'static str>,
     results: Results,
     expires: f64,
@@ -177,15 +171,22 @@ impl Connection {
             unsaved: HashSet::new(),
             discard: HashSet::new(),
             cleanup_pending: false,
-            restore: Restore::Pending,
+            unreadable: None,
+            links_known: false,
             storage_warning: None,
         }
     }
 
+    fn needs_restore(&self) -> bool {
+        self.unreadable
+            .as_ref()
+            .is_none_or(|names| !names.is_empty())
+    }
+
     fn restore_results(&mut self, saved: Saved, now: i64) {
-        self.storage_warning = None;
+        self.unreadable = Some(saved.unreadable);
         self.discard.extend(saved.discard);
-        self.cleanup_pending = saved.cleanup_pending;
+        self.cleanup_pending |= saved.cleanup_pending;
         let discovered = !self.sources[0].id.is_empty();
         for (id, machine) in saved.machines {
             if self.unsaved.contains(&id) {
@@ -210,15 +211,13 @@ impl Connection {
                 current.set_link(link, now, &mut self.unsaved);
             } else if local && !discovered {
                 self.sources[0] = source;
-            } else if !local && self.restore == Restore::Pending && self.sources[0].id != source.id
-            {
+            } else if !local && !self.links_known && self.sources[0].id != source.id {
                 self.sources.push(source);
             } else {
                 self.discard
                     .insert(self.results.filename(&self.grant, &source.id));
             }
         }
-        self.restore = Restore::Done;
     }
 
     pub fn machines(&self) -> impl Iterator<Item = &Machine> {
@@ -293,7 +292,6 @@ impl Connection {
         let previous = tx
             .focus_within("main-threads")
             .then(|| self.order(view, now.min(self.next_change - 1), inactive));
-        let read_failed = saved.as_ref().is_some_and(|s| s.read_failed);
         if let Some(saved) = saved {
             self.restore_results(saved, now);
         }
@@ -304,9 +302,6 @@ impl Connection {
             }
         }
         self.save_changes(now);
-        if read_failed {
-            self.storage_warning.get_or_insert("Box couldn’t read some saved activity. Check that Box can access Application Support.");
-        }
         if let Some((machine, id)) = &self.rejected
             && self.thread(machine, id, now, inactive).is_none()
         {
@@ -339,38 +334,52 @@ impl Connection {
     }
 
     fn save_changes(&mut self, now: i64) {
-        if self.restore != Restore::Done {
+        let Some(unreadable) = &mut self.unreadable else {
             self.storage_warning = Some(
                 "Box couldn’t verify saved activity. Removed activity may return if you quit. Allow access to Application Support and refresh before quitting.",
             );
             return;
-        }
-        let retrying = self.cleanup_pending || !self.discard.is_empty();
-        if self.unsaved.is_empty() && !retrying {
-            return;
-        }
-        self.unsaved.retain(|id| {
-            let name = self.results.filename(&self.grant, id);
-            if let Some(source) = self.sources.iter().find(|s| s.id == *id)
+        };
+        let mut updates = Vec::new();
+        for id in self.unsaved.drain() {
+            let name = self.results.filename(&self.grant, &id);
+            unreadable.remove(&name);
+            if let Some(source) = self.sources.iter().find(|s| s.id == id)
                 && let Some(at) = source.checked_at(now)
             {
-                if self
-                    .results
-                    .save(&self.grant, id, &source.machine, at)
-                    .is_err()
-                {
-                    return true;
-                }
-                self.discard.remove(&name);
+                updates.push((id, name, &source.machine, at));
             } else {
                 self.remembered
-                    .take_if(|key| key.starts_with(&machine_prefix(id)));
+                    .take_if(|key| key.starts_with(&machine_prefix(&id)));
                 self.discard.insert(name);
             }
-            false
-        });
-        self.cleanup_pending = (retrying || !self.discard.is_empty())
+        }
+        if self.links_known && !unreadable.is_empty() {
+            let permitted: HashSet<_> = self
+                .sources
+                .iter()
+                .filter(|s| s.machine.link() != Link::Expired)
+                .map(|s| self.results.filename(&self.grant, &s.id))
+                .collect();
+            self.discard
+                .extend(unreadable.difference(&permitted).cloned());
+        }
+        unreadable.retain(|name| !self.discard.contains(name));
+        self.cleanup_pending = (self.cleanup_pending || !self.discard.is_empty())
             && self.results.cleanup(&mut self.discard).is_err();
+        let pending = if self.cleanup_pending && !updates.is_empty() {
+            self.results.pending()
+        } else {
+            Ok(HashSet::new())
+        };
+        for (id, name, machine, at) in updates {
+            if self.discard.contains(&name)
+                || pending.as_ref().map_or(true, |names| names.contains(&name))
+                || self.results.save(&self.grant, &id, machine, at).is_err()
+            {
+                self.unsaved.insert(id);
+            }
+        }
         self.storage_warning = if self.cleanup_pending && !self.discard.is_empty() {
             Some(
                 "Box couldn’t record the cleanup. Removed activity may return if you quit. Allow writes to Application Support and refresh before quitting.",
@@ -378,6 +387,10 @@ impl Connection {
         } else if self.cleanup_pending || !self.unsaved.is_empty() || !self.discard.is_empty() {
             Some(
                 "Box couldn’t update saved activity on this Mac. Allow writes to Application Support and refresh before quitting.",
+            )
+        } else if !unreadable.is_empty() {
+            Some(
+                "Box couldn’t read some saved activity. Check that Box can access Application Support.",
             )
         } else {
             None
@@ -420,7 +433,7 @@ impl Connection {
         let links = match discovery.links {
             Links::Complete(links) => links,
             Links::Incomplete { expired } => {
-                if self.restore != Restore::Done {
+                if self.needs_restore() {
                     self.unsaved.extend(expired.iter().cloned());
                 }
                 for source in &mut self.sources[1..] {
@@ -431,9 +444,7 @@ impl Connection {
                 return;
             }
         };
-        if self.restore == Restore::Pending {
-            self.restore = Restore::LinksKnown;
-        }
+        self.links_known = true;
         let mut previous: HashMap<_, _> = self
             .sources
             .drain(1..)
@@ -514,10 +525,13 @@ impl BoxApp {
         connection.advance(tx.clock(), view, inactive, tx);
         let now = tx.unix_ms();
         let deadline = tx.clock() + READ_TIMEOUT;
-        let saved = if connection.restore == Restore::Done {
-            None
+        let saved = if connection.needs_restore() {
+            connection
+                .results
+                .load(&connection.grant, now, connection.unreadable.as_ref())
+                .ok()
         } else {
-            connection.results.load(&connection.grant, now).ok()
+            None
         };
         connection.publish_with_results(saved, view, inactive, tx, |connection| {
             let Ok(discovery) = result else {
