@@ -350,18 +350,15 @@ impl BoxApp {
             }
             Ok(Access::Active(grant)) => {
                 self.activity.server = None;
-                let read_failed = saved.as_ref().is_some_and(|s| s.read_failed);
                 let mut connection =
-                    Connection::new(grant, self.activity.results.clone(), saved, tx.clock());
-                connection.publish(
+                    Connection::new(grant, self.activity.results.clone(), tx.clock());
+                connection.publish_with_results(
+                    saved,
                     self.activity.view,
                     self.activity.inactive.filter,
                     tx,
                     |_| {},
                 );
-                if read_failed {
-                    connection.storage_warning.get_or_insert("Box couldn’t read some saved activity. Check that Box can access Application Support.");
-                }
                 self.show_activity(Screen::Connected(Box::new(connection)), tx);
                 self.poll_activity(tx.clock(), tx);
             }

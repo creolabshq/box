@@ -23,6 +23,13 @@ enum Read {
     Running { deadline: f64, active: Arc<()> },
 }
 
+#[derive(PartialEq)]
+enum Restore {
+    Pending,
+    LinksKnown,
+    Done,
+}
+
 struct Source {
     id: String,
     machine: Machine,
@@ -93,13 +100,33 @@ impl Source {
         self.machine.fail(failure);
     }
 
+    fn checked_at(&self, now: i64) -> Option<i64> {
+        match self.machine.state(now) {
+            State::Checked(at) | State::LastKnown(at) => Some(at),
+            _ => None,
+        }
+    }
+
+    fn permits(&self, saved: Link) -> bool {
+        match (self.machine.link(), saved) {
+            (Link::Local, Link::Local) => true,
+            (current, saved) => current
+                .expires()
+                .zip(saved.expires())
+                .is_some_and(|(until, old)| until >= old),
+        }
+    }
+
     fn set_link(&mut self, link: Link, now: i64, unsaved: &mut HashSet<String>) {
-        let previous = self.machine.link().expires();
+        let previous = self.machine.link();
         self.machine.set_link(link, now);
-        if previous.is_some() && previous != self.machine.link().expires() {
+        let current = self.machine.link();
+        if (current == Link::Expired && previous != current)
+            || (previous.expires() != current.expires() && self.checked_at(now).is_some())
+        {
             unsaved.insert(self.id.clone());
         }
-        if !self.machine.link().reachable() {
+        if !current.reachable() {
             self.read = Read::Idle;
         }
     }
@@ -121,7 +148,7 @@ pub struct Connection {
     pub links_unavailable: bool,
     unsaved: HashSet<String>,
     discard: HashSet<String>,
-    retry_load: bool,
+    restore: Restore,
     pub storage_warning: Option<&'static str>,
     results: Results,
     expires: f64,
@@ -132,22 +159,7 @@ pub struct Connection {
 }
 
 impl Connection {
-    pub(super) fn new(grant: Grant, results: Results, saved: Option<Saved>, now: f64) -> Self {
-        let retry_load = saved.is_none();
-        let saved = saved.unwrap_or_default();
-        let mut sources = vec![Source::new(Target::local(""))];
-        for (id, machine) in saved.machines {
-            let source = Source {
-                id,
-                machine,
-                read: Read::Idle,
-            };
-            if source.machine.link() == Link::Local {
-                sources[0] = source;
-            } else {
-                sources.push(source);
-            }
-        }
+    pub(super) fn new(grant: Grant, results: Results, now: f64) -> Self {
         Self {
             expires: now + grant.expires.saturating_sub(oauth::now()) as f64,
             next_change: oauth::expiry_ms(grant.expires),
@@ -159,13 +171,51 @@ impl Connection {
             links_unavailable: false,
             next_check: now,
             discovering: false,
-            sources,
+            sources: vec![Source::new(Target::local(""))],
             results,
             unsaved: HashSet::new(),
-            discard: saved.discard,
-            retry_load,
+            discard: HashSet::new(),
+            restore: Restore::Pending,
             storage_warning: None,
         }
+    }
+
+    fn restore_results(&mut self, saved: Saved, now: i64) {
+        self.storage_warning = None;
+        self.discard.extend(saved.discard);
+        let discovered = !self.sources[0].id.is_empty();
+        for (id, machine) in saved.machines {
+            if self.unsaved.contains(&id) {
+                continue;
+            }
+            let local = machine.link() == Link::Local;
+            let mut source = Source {
+                id,
+                machine,
+                read: Read::Idle,
+            };
+            if discovered
+                && let Some(current) = self.sources.iter_mut().find(|s| s.id == source.id)
+                && current.permits(source.machine.link())
+            {
+                let link = current.machine.link();
+                if source.machine.name != current.machine.name {
+                    self.unsaved.insert(source.id);
+                    source.machine.name = std::mem::take(&mut current.machine.name);
+                }
+                current.machine = source.machine;
+                current.set_link(link, now, &mut self.unsaved);
+            } else if local && !discovered {
+                self.sources[0] = source;
+            } else if !local && self.restore == Restore::Pending && self.sources[0].id != source.id
+            {
+                self.sources.push(source);
+            } else {
+                self.discard
+                    .insert(self.results.filename(&self.grant, &source.id));
+            }
+        }
+        self.restore = Restore::Done;
     }
 
     pub fn machines(&self) -> impl Iterator<Item = &Machine> {
@@ -225,10 +275,25 @@ impl Connection {
         tx: &mut Tx,
         change: impl FnOnce(&mut Self),
     ) {
+        self.publish_with_results(None, view, inactive, tx, change);
+    }
+
+    pub(super) fn publish_with_results(
+        &mut self,
+        saved: Option<Saved>,
+        view: View,
+        inactive: Inactive,
+        tx: &mut Tx,
+        change: impl FnOnce(&mut Self),
+    ) {
         let now = tx.unix_ms();
         let previous = tx
             .focus_within("main-threads")
             .then(|| self.order(view, now.min(self.next_change - 1), inactive));
+        let read_failed = saved.as_ref().is_some_and(|s| s.read_failed);
+        if let Some(saved) = saved {
+            self.restore_results(saved, now);
+        }
         change(self);
         for source in &mut self.sources {
             if source.machine.link().expires().is_some_and(|at| at <= now) {
@@ -236,6 +301,9 @@ impl Connection {
             }
         }
         self.save_changes(now);
+        if read_failed {
+            self.storage_warning.get_or_insert("Box couldn’t read some saved activity. Check that Box can access Application Support.");
+        }
         if let Some((machine, id)) = &self.rejected
             && self.thread(machine, id, now, inactive).is_none()
         {
@@ -268,7 +336,7 @@ impl Connection {
     }
 
     fn save_changes(&mut self, now: i64) {
-        if self.retry_load {
+        if self.restore != Restore::Done {
             self.storage_warning = Some(
                 "Box couldn’t verify saved activity. Removed activity may return if you quit. Allow access to Application Support and refresh before quitting.",
             );
@@ -281,7 +349,7 @@ impl Connection {
         self.unsaved.retain(|id| {
             let name = self.results.filename(&self.grant, id);
             if let Some(source) = self.sources.iter().find(|s| s.id == *id)
-                && let State::Checked(at) | State::LastKnown(at) = source.machine.state(now)
+                && let Some(at) = source.checked_at(now)
             {
                 if self
                     .results
@@ -349,6 +417,9 @@ impl Connection {
         let links = match discovery.links {
             Links::Complete(links) => links,
             Links::Incomplete { expired } => {
+                if self.restore != Restore::Done {
+                    self.unsaved.extend(expired.iter().cloned());
+                }
                 for source in &mut self.sources[1..] {
                     if expired.contains(&source.id) {
                         source.set_link(Link::Expired, now, &mut self.unsaved);
@@ -357,6 +428,9 @@ impl Connection {
                 return;
             }
         };
+        if self.restore == Restore::Pending {
+            self.restore = Restore::LinksKnown;
+        }
         let mut previous: HashMap<_, _> = self
             .sources
             .drain(1..)
@@ -370,7 +444,7 @@ impl Connection {
                         self.discard
                             .insert(self.results.filename(&self.grant, &source.id));
                     }
-                    if source.machine.name != target.label {
+                    if source.machine.name != target.label && source.checked_at(now).is_some() {
                         self.unsaved.insert(source.id.clone());
                     }
                     source.machine.name = target.label;
@@ -382,29 +456,6 @@ impl Connection {
             self.sources.push(source);
         }
         self.unsaved.extend(previous.into_keys());
-        if self.retry_load
-            && let Ok(saved) = self.results.load(&self.grant, now)
-        {
-            self.retry_load = false;
-            self.storage_warning = None;
-            self.discard.extend(saved.discard);
-            for (id, machine) in saved.machines {
-                let permitted = self.sources.iter().any(|source| {
-                    let link = source.machine.link();
-                    source.id == id
-                        && match (link, machine.link()) {
-                            (Link::Local, Link::Local) => true,
-                            (a, b) => a
-                                .expires()
-                                .zip(b.expires())
-                                .is_some_and(|(new, old)| new >= old),
-                        }
-                });
-                if !permitted {
-                    self.discard.insert(self.results.filename(&self.grant, &id));
-                }
-            }
-        }
     }
 }
 
@@ -458,12 +509,17 @@ impl BoxApp {
         let view = self.activity.view;
         let inactive = self.activity.inactive.filter;
         connection.advance(tx.clock(), view, inactive, tx);
-        let Ok(discovery) = result else {
-            return connection.publish(view, inactive, tx, Connection::unavailable);
-        };
         let now = tx.unix_ms();
         let deadline = tx.clock() + READ_TIMEOUT;
-        connection.publish(view, inactive, tx, |connection| {
+        let saved = if connection.restore == Restore::Done {
+            None
+        } else {
+            connection.results.load(&connection.grant, now).ok()
+        };
+        connection.publish_with_results(saved, view, inactive, tx, |connection| {
+            let Ok(discovery) = result else {
+                return connection.unavailable();
+            };
             connection.replace_sources(discovery, now);
             for source in &mut connection.sources {
                 if connection.links_unavailable && source.machine.link() != Link::Local {

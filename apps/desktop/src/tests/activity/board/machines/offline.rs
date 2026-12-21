@@ -402,3 +402,32 @@ fn a_failed_label_update_keeps_the_last_complete_result_on_relaunch() {
             .any(|c| c.starts_with(&format!("Last known {}. Review the print proof", when(NOW))))
     );
 }
+
+#[test]
+fn storage_recovery_keeps_new_checks_and_restores_other_machines_as_last_known() {
+    let install = Installation::new("storage-recovery");
+    let t3 = T3::new();
+    let app = checked(&t3, install.connect(&t3));
+    let cedar_card = format!("Last known {}. {}", when(NOW), cards(&app)[0]);
+    drop(app);
+
+    let dir = restrict(install.results_directory(), 0);
+    let mut app = install.launch(DEV, NOW + MINUTE);
+    assert!(cards(&app).is_empty());
+    assert!(app.find("storage-warning").is_some());
+    discover(&t3, &mut app, cedar("unreachable", NOW + DAY));
+    let mac = t3.call(&mut app, TOKEN, "t3_project_list");
+    complete(&t3, &mut app, mac, json!([]));
+    wait(&mut app, |app| {
+        app.find_by_role("text", &format!("Checked {}", when(NOW + MINUTE)))
+            .ok()
+    });
+
+    drop(dir);
+    click(&mut app, "refresh");
+    discover(&t3, &mut app, cedar("unreachable", NOW + DAY));
+    let _mac = t3.call(&mut app, TOKEN, "t3_project_list");
+    assert_eq!(cards(&app), [cedar_card]);
+    assert!(app.find("storage-warning").is_none());
+    assert!(!install.disk(DEV).contains("Index trail maps"));
+}
