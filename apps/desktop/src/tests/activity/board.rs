@@ -710,32 +710,11 @@ fn cards_and_rows_are_reachable_by_keyboard_in_both_appearances_and_widths() {
     let side_by_side = lanes(&app);
     assert_eq!(side_by_side[3].0, "Snoozed, 0 current");
     assert_eq!(side_by_side[4].0, "Settled, 0 current");
-    assert!(side_by_side[..3].windows(2).all(|pair| {
-        let ([x1, y1, ..], [x2, y2, ..]) = (pair[0].1, pair[1].1);
-        x2 > x1 && y1 == y2
-    }));
-
-    app.set_viewport((600., 440.), 1.);
-    app.frame(0.);
-    let wrapped = lanes(&app);
-    assert_eq!(wrapped[0].1[1], wrapped[1].1[1]);
-    assert!(wrapped[2].1[1] > wrapped[1].1[1]);
-    app.focus_by_role("button", &order[1]);
-    press(&mut app, Key::Right);
-    assert_eq!(focused(&app), order[1]);
-    press(&mut app, Key::Down);
-    press(&mut app, Key::Left);
-    assert_eq!(focused(&app), order[2]);
-    press(&mut app, Key::Right);
-    assert_eq!(focused(&app), order[2]);
-    press(&mut app, Key::Up);
-    press(&mut app, Key::Left);
-    assert_eq!(focused(&app), order[0]);
 
     app.set_titlebar_inset(100.);
     for dark in [false, true] {
         app.set_system_dark(dark);
-        for (width, height) in [(960., 640.), (460., 400.)] {
+        for (width, height) in [(1160., 740.), (960., 640.), (460., 400.)] {
             app.set_viewport((width, height), 1.);
             app.frame(0.);
             for view in ["Kanban", "List"] {
@@ -751,10 +730,10 @@ fn cards_and_rows_are_reachable_by_keyboard_in_both_appearances_and_widths() {
                         button.rect
                     );
                 }
-                if view == "Kanban" && width == 460. {
+                if view == "Kanban" {
                     assert!(lanes(&app).windows(2).all(|pair| {
-                        let ([x1, y1, ..], [x2, y2, ..]) = (pair[0].1, pair[1].1);
-                        x1 == x2 && y2 > y1
+                        let ([x1, y1, w, _], [x2, y2, ..]) = (pair[0].1, pair[1].1);
+                        x2 >= x1 + w && y1 == y2
                     }));
                 }
                 let elements = app.elements();
@@ -765,7 +744,9 @@ fn cards_and_rows_are_reachable_by_keyboard_in_both_appearances_and_widths() {
                         .unwrap();
                     let [x, _, w, _] = label.rect;
                     assert!(
-                        x + w <= width && !label.text_cut && label.text_size.unwrap()[0] <= w + 1.,
+                        (view == "Kanban" || x + w <= width)
+                            && !label.text_cut
+                            && label.text_size.unwrap()[0] <= w + 1.,
                         "{value} {:?} {:?}",
                         label.rect,
                         label.text_size
@@ -811,7 +792,8 @@ fn cards_and_rows_are_reachable_by_keyboard_in_both_appearances_and_widths() {
                         "{view} {width} {label}"
                     );
                     assert!(
-                        entry.visible[3] >= entry.rect[3] - 1.,
+                        entry.visible[2] >= entry.rect[2] - 1.
+                            && entry.visible[3] >= entry.rect[3] - 1.,
                         "{view} {width} {label} {:?} {:?}",
                         entry.rect,
                         entry.visible
@@ -825,18 +807,23 @@ fn cards_and_rows_are_reachable_by_keyboard_in_both_appearances_and_widths() {
                     app.settle_all();
                     let target = app.find_by_role("button", &order[3]).unwrap();
                     assert!(
-                        target.focused && target.visible[3] >= target.rect[3] - 1.,
+                        target.focused
+                            && target.visible[2] >= target.rect[2] - 1.
+                            && target.visible[3] >= target.rect[3] - 1.,
                         "{view} {:?} {:?}",
                         target.rect,
                         target.visible
                     );
                     click(&mut app, &view.to_lowercase());
                 }
-                if view == "Kanban" && width == 960. {
+                if view == "Kanban" {
                     press(&mut app, Key::Left);
                     assert_eq!(focused(&app), order[1]);
                     press(&mut app, Key::Right);
                     assert_eq!(focused(&app), order[2]);
+                    app.settle_all();
+                    let entry = app.find_by_role("button", &order[2]).unwrap();
+                    assert!(entry.visible[2] >= entry.rect[2] - 1.);
                     press(&mut app, Key::Down);
                 }
                 for label in order[..3].iter().rev() {

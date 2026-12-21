@@ -150,12 +150,17 @@ fn cedar_keeps_its_own_focus_and_last_known_entries_in_both_views() {
         [format!("t3code://threads/{MAC}/trail")]
     );
     let cedar_key = app.find_by_role("button", &maps).unwrap().key.unwrap();
+    app.wheel_xy(420., 320., -1200., 0.);
+    app.frame(0.);
+    app.settle_all();
     click(&mut app, &cedar_key);
     assert_eq!(focused(&app), maps);
     let route = "t3code://threads/cedar/trail";
     assert_eq!(open::launches(&mut app, &mac, 2)[1], route);
     click(&mut app, "list");
     assert_eq!(focused(&app), maps);
+    let row = app.find_by_role("button", &maps).unwrap();
+    assert!(row.visible[2] >= row.rect[2] - 1.);
     assert_eq!(cards(&app), [0, 2, 1, 3].map(|i| board[i].as_str()));
     assert_eq!(dividers(&app), 1);
     assert!(app.find_by_role("text", &checked).is_ok());
@@ -251,21 +256,30 @@ fn an_unchanged_check_leaves_the_scroll_position_alone() {
     app.set_wall_time(UNIX_EPOCH + Duration::from_millis(NOW as u64 + 45_000));
     let threads = json!([
         thread("trail", "field-guide", "Index trail maps", "running", NOW),
+        thread("peak", "field-guide", "Check elevations", "running", NOW),
+        thread("pass", "field-guide", "Check passes", "running", NOW),
+        thread("lake", "field-guide", "Check water levels", "running", NOW),
+        thread("hut", "field-guide", "Check cabins", "running", NOW),
         thread("dial", "pocket-radio", "Tune the dial", "waiting", NOW),
         thread("proof", "almanac", "Print the proof", "failed", NOW),
         thread("atlas", "almanac", "Print the atlas", "completed", NOW),
     ]);
     t3.check(&mut app, "dev-grant", projects(), threads.clone());
-    wait(&mut app, |app| (cards(app).len() == 4).then_some(()));
+    wait(&mut app, |app| (cards(app).len() == 8).then_some(()));
     click(&mut app, "activity");
     press(&mut app, Key::Down);
     let first = focused(&app);
     app.wheel(240., 240., -800.);
     app.frame(0.);
     app.settle_all();
-    let top = |app: &App| app.find_by_role("button", &first).unwrap().rect[1];
-    let before = top(&app);
-    assert!(before < 0.);
+    app.wheel_xy(240., 240., -1600., 0.);
+    app.frame(0.);
+    app.settle_all();
+    let position = |app: &App| app.find_by_role("button", &first).unwrap().rect;
+    let before = position(&app);
+    assert!(before[0] < 0. && before[1] < 0., "{before:?}");
+    let [x, _, w, _] = lanes(&app).last().unwrap().1;
+    assert!(x > 0. && x + w <= 460.);
     app.frame(30.);
     t3.check(&mut app, "dev-grant", projects(), threads);
     wait(&mut app, |app| {
@@ -274,7 +288,7 @@ fn an_unchanged_check_leaves_the_scroll_position_alone() {
     });
     app.settle_all();
     assert_eq!(focused(&app), first);
-    assert_eq!(top(&app), before);
+    assert_eq!(position(&app), before);
 }
 
 #[test]

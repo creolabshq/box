@@ -373,7 +373,7 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
         .children(empty.map(|notice| notice.px(padding).pt(12.)))
         .children((!columns.is_empty()).then(|| {
             let entries = match activity.view {
-                View::Kanban => kanban(&columns, connection, k, cx),
+                View::Kanban => kanban(&columns, connection, k, now),
                 View::List => entries(
                     col().gap(2.),
                     &list(&columns),
@@ -425,6 +425,11 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
             )
             .px(padding)
         }));
+    let viewport = col().grow(1.).min_h(0.).w_full();
+    let viewport = match activity.view {
+        View::Kanban => viewport.scroll_xy(),
+        View::List => viewport.scroll(ScrollSpec::default()),
+    };
     col()
         .key("activity-page")
         .grow(1.)
@@ -432,36 +437,27 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
         .w_full()
         .child(header)
         .child(el().h(1.).w_full().fill(c.border_muted))
-        .child(
-            col()
-                .grow(1.)
-                .min_h(0.)
-                .w_full()
-                .scroll(ScrollSpec::default())
-                .child(content),
-        )
+        .child(viewport.child(content))
 }
 
-fn kanban(columns: &[Column], connection: &Connection, k: &Kit, cx: &Cx<BoxApp>) -> El {
-    let lanes: Vec<_> = columns
+fn kanban(columns: &[Column], connection: &Connection, k: &Kit, now: i64) -> El {
+    let lanes: Vec<Vec<_>> = columns
         .iter()
         .filter(|column| !column.cards.is_empty())
         .map(|column| {
-            let top = cx.layout_with(column.lane.label(), |rect| rect[1]);
-            let keys: Vec<_> = column
+            column
                 .cards
                 .iter()
                 .map(|card| entry_key(card.thread))
-                .collect();
-            (top, keys)
+                .collect()
         })
         .collect();
-    el().auto_fit_columns(216.)
+    row()
         .gap(12.)
         .children(
             columns
                 .iter()
-                .map(|column| lane(column, connection, k, cx.unix_ms())),
+                .map(|column| lane(column, connection, k, now)),
         )
         .on_key_preview(move |_: &mut BoxApp, event: &KeyEvent, tx: &mut Tx| {
             let step = match (&event.key, event.mods) {
@@ -469,13 +465,12 @@ fn kanban(columns: &[Column], connection: &Connection, k: &Kit, cx: &Cx<BoxApp>)
                 (Key::Right, Mods::NONE) => 1,
                 _ => return false,
             };
-            for (index, (top, keys)) in lanes.iter().enumerate() {
+            for (index, keys) in lanes.iter().enumerate() {
                 if let Some(place) = keys
                     .iter()
                     .position(|key| Some(key.as_str()) == tx.focused())
                     && let Some(adjacent) = index.checked_add_signed(step)
-                    && let Some((other_top, cards)) = lanes.get(adjacent)
-                    && top == other_top
+                    && let Some(cards) = lanes.get(adjacent)
                 {
                     tx.focus(&cards[place.min(cards.len() - 1)], true);
                     break;
@@ -526,7 +521,8 @@ fn lane(column: &Column, connection: &Connection, k: &Kit, now: i64) -> El {
         .key(status)
         .role("group")
         .label(format!("{status}, {current} current"))
-        .w_full()
+        .w(264.)
+        .grow(1.)
         .px(8.)
         .pb(8.)
         .gap(8.)
