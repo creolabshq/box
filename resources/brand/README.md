@@ -11,17 +11,19 @@ For one-color use, choose the [black mark](box-mark-black.svg) or the
 
 | Role | Light | Dark |
 | --- | --- | --- |
-| Rail, drawer and read-only fields | `#F7F6F1` | `#1B1B1B` |
-| Workspace | `#FFFFFF` | `#242424` |
-| Main text and logo | `#1B1B1B` | `#F7F6F1` |
-| Dot and primary buttons | `#FF5015` | `#FF632A` |
-| Selected labels and icons | `#983400` | `#FF9868` |
-| Keyboard focus | `#D9460B` | `#FF632A` |
-| Errors | `#B51B3D` | `#FF93A7` |
+| Sidebar | `#FBFBFB` | `#171717` |
+| Workspace | `#FFFFFF` | `#161616` |
+| Raised surfaces | `#FFFFFF` | `#1E1E1E` |
+| Primary text and buttons | `#0A0A0A` | `#F9FBFF` |
+| Secondary text | `#565656` | `#CFCFCF` |
+| Selection background | `#F2F2F2` | `#2A2A2A` |
+| Selection marker and keyboard focus | `#CD4C0A` | `#FA681D` |
+| Error text | `#B91C1C` | `#FCA5A5` |
 
-Use graphite lettering on orange buttons in both appearances. Tint selected rows
-with the accent at 12% in light mode and 16% in dark mode. Pair errors with an
-explanation. Use Figtree for the interface and a monospace face for encoded text.
+The desktop interface follows Teera. Use Geist for the interface and
+Geist Mono for encoded text. Keep the orange marker on selected navigation
+items and a visible focus ring on keyboard controls. Pair errors with an
+explanation. The app keeps the Box mark and its original colors.
 The [desktop theme](../../apps/desktop/src/view/theme.rs) defines the UI colors and type sizes.
 
 The two `box-icon` PNGs are full-bleed exports of the [light](box-icon.svg) and

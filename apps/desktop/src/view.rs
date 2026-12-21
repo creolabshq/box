@@ -12,12 +12,14 @@ use rune::{
     icon, row, text, text_input,
 };
 use rune_kit::Kit;
-use theme::{FOCUS, TITLE};
+use theme::{FOCUS, PAGE_TITLE, TITLE};
 
 const RAIL: f32 = 76.;
+const SIDEBAR: f32 = 248.;
+const EXPAND_AT: f32 = 1000.;
 const DRAWER: f32 = 200.;
 pub const DOCK_AT: f32 = 640.;
-pub const HEADER: f32 = 52.;
+pub const HEADER: f32 = 64.;
 
 fn button(k: &Kit, key: &str, label: impl Into<String>) -> El {
     let control = row()
@@ -28,17 +30,33 @@ fn button(k: &Kit, key: &str, label: impl Into<String>) -> El {
         .press_on_return()
         .tab_always(true)
         .no_window_drag()
-        .radius(k.radius.md)
+        .radius(100.)
         .center();
     k.focus_ring(k.interactive(control), FOCUS.width, FOCUS.offset)
+}
+
+fn primary(k: &Kit, control: El) -> El {
+    let c = &k.c;
+    k.interactive_with(
+        control.fill(c.bg_accent),
+        c.contrast_hover,
+        c.contrast_pressed,
+    )
 }
 
 fn option(k: &Kit, key: &'static str, label: &'static str, selected: bool) -> El {
     let item = button(k, key, label)
         .role("option")
+        .radius(k.radius.md)
         .focus_selected(selected);
     if selected {
-        item.fill(k.c.surface_weak)
+        item.fill(k.c.surface_weak).child(
+            el().pin(Some(0.), Some(10.), None, None)
+                .size(3., 16.)
+                .radius(2.)
+                .fill(k.c.icon_accent)
+                .a11y_hidden(),
+        )
     } else {
         item
     }
@@ -72,16 +90,20 @@ fn shown_error(app: &BoxApp) -> Option<Error> {
 }
 
 pub fn window(app: &BoxApp, cx: &mut Cx<BoxApp>) -> El {
-    let k = theme::kit(match app.appearance.choice {
+    let dark = match app.appearance.choice {
         ColorScheme::System => cx.system_dark(),
         ColorScheme::Light => false,
         ColorScheme::Dark => true,
-    });
+    };
+    let k = theme::kit(dark, cx.system_increased_contrast());
     let c = &k.c;
     let width = cx.window_width();
     let top = cx.full_screen_top_inset();
-    let inset = (cx.titlebar_inset() - RAIL).max(0.);
+    let expanded = width >= EXPAND_AT;
+    let sidebar = if expanded { SIDEBAR } else { RAIL };
+    let inset = (cx.titlebar_inset() - sidebar).max(0.);
     let docked = app.page == Page::Base64 && width >= DOCK_AT && !app.drawer_collapsed;
+    let separate = docked && !expanded;
     let mut window = row()
         .key("window")
         .w_full()
@@ -90,8 +112,8 @@ pub fn window(app: &BoxApp, cx: &mut Cx<BoxApp>) -> El {
         .instant_changes()
         .fill(c.bg_base)
         .on_key_preview(BoxApp::shortcut)
-        .child(rail(app, k).modal_exempt(true));
-    if docked {
+        .child(rail(app, k, expanded, docked).modal_exempt(true));
+    if separate {
         window = window.child(drawer(app, k, inset));
     }
     window = window.child(el().w(1.).h_full().fill(c.border_muted));
@@ -101,7 +123,7 @@ pub fn window(app: &BoxApp, cx: &mut Cx<BoxApp>) -> El {
         Page::Activity => ("Agent activity", activity::page(&app.activity, k, cx)),
     };
     let mut overlays = Vec::new();
-    let compact = width < DOCK_AT || (docked && width < DOCK_AT + DRAWER);
+    let compact = width < DOCK_AT || (separate && width < DOCK_AT + DRAWER);
     window = window.child(
         col()
             .key("page")
@@ -140,29 +162,54 @@ pub fn window(app: &BoxApp, cx: &mut Cx<BoxApp>) -> El {
     window.children(overlays)
 }
 
-fn rail(app: &BoxApp, k: &Kit) -> El {
+fn rail(app: &BoxApp, k: &Kit, expanded: bool, docked: bool) -> El {
     let c = &k.c;
     let nav = |key, name, glyph: &'static Icon, page| {
         let selected = app.page == page;
-        option(k, key, name, selected)
-            .size(44., 40.)
-            .help(name)
-            .child(icon(glyph, 18.).color(if selected {
-                c.icon_accent
-            } else {
-                c.text_muted
-            }))
+        let item = option(k, key, name, selected).h(36.).help(name).child(
+            icon(glyph, 18.)
+                .color(if selected { c.icon_base } else { c.icon_muted })
+                .a11y_hidden(),
+        );
+        if expanded {
+            item.w_full().px(12.).gap(10.).child(
+                text(name)
+                    .grow(1.)
+                    .font(k.ty.text_small_medium)
+                    .color(if selected { c.text_base } else { c.text_muted })
+                    .a11y_hidden(),
+            )
+        } else {
+            item.w(44.)
+        }
+    };
+    let brand = row()
+        .w_full()
+        .h(HEADER)
+        .center_y()
+        .window_drag()
+        .child(brand::mark(k.dark));
+    let brand = if expanded {
+        brand
+            .px(12.)
+            .gap(10.)
+            .child(text(crate::APP.0).font(PAGE_TITLE).color(c.text_base))
+    } else {
+        brand.center()
     };
     let rail = col()
-        .w(RAIL)
+        .w(if expanded { SIDEBAR } else { RAIL })
         .h_full()
         .items_center()
         .fill(c.page)
-        .pb(14.)
+        .px(12.)
+        .pb(16.)
         .child(el().w_full().h(HEADER).window_drag())
-        .child(el().h(56.).pb(12.).center().child(brand::mark(k.dark)))
+        .child(brand)
         .child(
             col()
+                .w_full()
+                .items_center()
                 .role("listbox")
                 .label("Main")
                 .focus_group()
@@ -176,7 +223,7 @@ fn rail(app: &BoxApp, k: &Kit) -> El {
                         tx,
                     );
                 })
-                .gap(6.)
+                .gap(2.)
                 .child(
                     nav("home", "Home", &icons::HOME, Page::Home)
                         .on_press(|app: &mut BoxApp, tx: &mut Tx| app.select(Page::Home, tx)),
@@ -190,8 +237,17 @@ fn rail(app: &BoxApp, k: &Kit) -> El {
                         .on_press(BoxApp::open_activity),
                 ),
         )
+        .children((expanded && docked).then(|| {
+            col()
+                .key("drawer")
+                .w_full()
+                .pt(16.)
+                .gap(16.)
+                .child(el().w_full().h(1.).fill(c.border_muted))
+                .child(tools(app, k))
+        }))
         .child(el().grow(1.));
-    rail.children(update_slot(app, k)).child(
+    rail.children(update_slot(app, k, expanded)).child(
         text(env!("CARGO_PKG_VERSION"))
             .font(k.ty.small)
             .color(c.text_muted),
@@ -200,19 +256,20 @@ fn rail(app: &BoxApp, k: &Kit) -> El {
 
 /// Above the version: the staged release's restart, else the installer link, else the one-time
 /// rollback notice. Labels wrap inside the rail, so the drawer never hides or widens them.
-fn update_slot(app: &BoxApp, k: &Kit) -> Option<El> {
+fn update_slot(app: &BoxApp, k: &Kit, expanded: bool) -> Option<El> {
+    let width = if expanded { SIDEBAR - 24. } else { 64. };
     let c = &k.c;
     let updates = app.updates.as_ref()?;
-    let action = |key, label: String, fill, color| {
+    let action = |key, label: String, color| {
         button(k, key, &label)
-            .w(64.)
+            .w(width)
+            .radius(k.radius.md)
             .py(6.)
             .mb(8.)
-            .fill(fill)
             .help(&label)
             .child(
                 text(label)
-                    .w(60.)
+                    .w(width - 4.)
                     .wrap_anywhere()
                     .align(rune::Align::Center)
                     .font(k.ty.small_medium)
@@ -222,7 +279,7 @@ fn update_slot(app: &BoxApp, k: &Kit) -> Option<El> {
     };
     if let Some((version, busy)) = updates.ready() {
         let label = format!("Box {version} is ready — Restart to update");
-        let restart = action("restart", label, c.bg_accent, c.submit_fg)
+        let restart = primary(k, action("restart", label, c.submit_fg))
             .disabled(busy)
             .on_press(BoxApp::restart);
         return Some(k.disabled_dim(restart, busy));
@@ -230,13 +287,14 @@ fn update_slot(app: &BoxApp, k: &Kit) -> Option<El> {
     if let Some(version) = updates.download() {
         let label = format!("Download Box {version}");
         return Some(
-            action("download", label, c.bg_button_neutral, c.text_base)
+            action("download", label, c.text_base)
+                .fill(c.bg_button_neutral)
                 .on_press(BoxApp::download_installer),
         );
     }
     let notice = text(updates.notice()?)
         .key("update-notice")
-        .w(60.)
+        .w(width - 4.)
         .mb(8.)
         .wrap_anywhere()
         .align(rune::Align::Center)
@@ -246,21 +304,32 @@ fn update_slot(app: &BoxApp, k: &Kit) -> Option<El> {
     Some(notice)
 }
 
-fn drawer(app: &BoxApp, k: &Kit, inset: f32) -> El {
+fn tools(app: &BoxApp, k: &Kit) -> El {
     let c = &k.c;
     let tool = option(k, "drawer-base64", "Base64", true)
         .w_full()
-        .h(32.)
-        .px(8.)
-        .gap(8.)
+        .h(36.)
+        .px(12.)
+        .gap(10.)
         .on_press(BoxApp::open_base64)
-        .child(icon(&icons::BINARY, 16.).color(c.icon_accent))
+        .child(icon(&icons::BINARY, 18.).color(c.icon_base).a11y_hidden())
         .child(
             text("Base64")
-                .font(k.ty.body_medium)
-                .color(c.text_accent)
+                .font(k.ty.text_small_medium)
+                .color(c.text_base)
+                .a11y_hidden()
                 .grow(1.),
         );
+    col()
+        .w_full()
+        .role("listbox")
+        .label("Tools")
+        .focus_group()
+        .child(with_status(tool, app, k))
+}
+
+fn drawer(app: &BoxApp, k: &Kit, inset: f32) -> El {
+    let c = &k.c;
     col()
         .key("drawer")
         .w(DRAWER)
@@ -277,14 +346,7 @@ fn drawer(app: &BoxApp, k: &Kit, inset: f32) -> El {
                 .window_drag()
                 .child(text("Tools").font(TITLE).color(c.text_base)),
         )
-        .child(
-            col()
-                .w_full()
-                .role("listbox")
-                .label("Tools")
-                .focus_group()
-                .child(with_status(tool, app, k)),
-        )
+        .child(tools(app, k))
 }
 
 fn with_status(row: El, app: &BoxApp, k: &Kit) -> El {
@@ -310,13 +372,14 @@ fn header(
     overlays: &mut Vec<El>,
 ) -> El {
     let c = &k.c;
+    let padding = if compact { 12. } else { 24. };
     let bar = row()
         .w_full()
         .h(HEADER - 1.)
-        .pl(12. + if docked { 0. } else { inset })
-        .pr(12.)
+        .pl(padding + if docked { 0. } else { inset })
+        .pr(padding)
         .center_y()
-        .gap(8.)
+        .gap(if compact { 6. } else { 8. })
         .window_drag()
         .children((app.page == Page::Base64).then(|| {
             button(k, "toggle-drawer", "Toggle Tools drawer")
@@ -326,7 +389,12 @@ fn header(
                 .child(icon(&icons::PANEL, 16.).color(c.text_base))
                 .on_press(|app: &mut BoxApp, tx: &mut Tx| app.toggle_drawer(tx, tx.focus_visible()))
         }))
-        .child(text(title).font(TITLE).color(c.text_base))
+        .child(
+            text(title)
+                .font(if compact { TITLE } else { PAGE_TITLE })
+                .color(c.text_base)
+                .role("heading"),
+        )
         .child(el().grow(1.));
     if app.page == Page::Activity
         && matches!(&app.activity.screen, crate::activity::Screen::Connected(connection) if !connection.manage)
@@ -355,26 +423,34 @@ fn header(
     bar.child(direction(app, k))
         .child(
             button(k, "clear", "Clear")
-                .size(if compact { 32. } else { 80. }, 32.)
+                .size(
+                    if compact { 32. } else { 76. },
+                    if compact { 32. } else { 36. },
+                )
                 .gap(6.)
                 .help("Clear")
                 .child(icon(&icons::X, 16.).color(c.text_base))
-                .children(
-                    (!compact).then(|| text("Clear").font(k.ty.body_medium).color(c.text_base)),
-                )
+                .children((!compact).then(|| {
+                    text("Clear")
+                        .font(k.ty.text_small_medium)
+                        .color(c.text_muted)
+                        .a11y_hidden()
+                }))
                 .on_press(|app: &mut BoxApp, tx: &mut Tx| {
                     app.reset_session(tx);
                     tx.focus("input", false);
                 }),
         )
         .child(
-            k.disabled_dim(button(k, "copy", "Copy result"), empty)
-                .size(if compact { 32. } else { 124. }, 32.)
+            k.disabled_dim(primary(k, button(k, "copy", "Copy result")), empty)
+                .size(
+                    if compact { 32. } else { 124. },
+                    if compact { 32. } else { 36. },
+                )
                 .gap(6.)
                 .help("Copy result (⌘↩)")
                 .keyboard_focus_only()
                 .preserve_focus_on_press(true)
-                .fill(c.bg_accent)
                 .disabled(empty)
                 .child(
                     icon(
@@ -387,7 +463,12 @@ fn header(
                     )
                     .color(c.submit_fg),
                 )
-                .children((!compact).then(|| caption.font(k.ty.body_medium).color(c.submit_fg)))
+                .children((!compact).then(|| {
+                    caption
+                        .font(k.ty.text_small_medium)
+                        .color(c.submit_fg)
+                        .a11y_hidden()
+                }))
                 .on_press(BoxApp::copy),
         )
 }
@@ -413,26 +494,24 @@ fn segment(k: &Kit, key: &'static str, name: &'static str, selected: bool) -> El
         .preserve_focus_on_press(true)
         .h(28.)
         .px(12.)
-        .radius(8.)
-        .child(text(name).font(k.ty.body_medium).color(if selected {
-            c.text_base
-        } else {
-            c.text_muted
-        }));
+        .child(
+            text(name)
+                .font(k.ty.small_medium)
+                .color(if selected { c.text_base } else { c.text_faint })
+                .a11y_hidden(),
+        );
     if !selected {
         return segment;
     }
-    let fill = if k.dark {
-        c.text_base.alpha(0.16)
-    } else {
-        c.bg_base
-    };
-    segment.fill(fill).box_shadow(Shadow {
-        y: 1.,
-        blur: 2.,
-        color: Color::BLACK.alpha(0.14),
-        ..Shadow::default()
-    })
+    segment
+        .fill(c.bg_button_neutral)
+        .border(1., c.border_base)
+        .box_shadow(Shadow {
+            y: 1.,
+            blur: 2.,
+            color: Color::BLACK.alpha(0.14),
+            ..Shadow::default()
+        })
 }
 
 fn segments(k: &Kit, label: &'static str) -> El {
@@ -441,10 +520,11 @@ fn segments(k: &Kit, label: &'static str) -> El {
         .label(label)
         .focus_group()
         .focus_group_axis(FocusGroupAxis::Horizontal)
-        .padding(2.)
+        .padding(3.)
         .gap(2.)
-        .radius(k.radius.md)
-        .fill(k.c.bg_button_neutral)
+        .radius(100.)
+        .border(1., k.c.border_muted)
+        .fill(k.c.surface_weak)
 }
 
 fn editor(app: &BoxApp, k: &Kit) -> El {
@@ -511,7 +591,7 @@ fn field(
 ) -> El {
     let c = &k.c;
     let (fill, mut border) = if read_only {
-        (c.page, c.border_muted)
+        (c.surface_base, c.border_muted)
     } else {
         (c.bg_base, c.border_base)
     };
@@ -526,7 +606,7 @@ fn field(
         .w_full()
         .grow(1.)
         .min_h(0.)
-        .padding(7.)
+        .padding(10.)
         .radius(k.radius.md - 1.)
         .scroll(ScrollSpec::default())
         .child(
@@ -537,14 +617,14 @@ fn field(
                 .w_full()
                 .min_h_frac(1.)
                 .wrap_anywhere()
-                .caret(c.border_focus, c.bg_accent.alpha(0.30))
+                .caret(c.border_focus, c.icon_accent.alpha(0.25))
                 .color(c.text_base),
         );
     if focused {
         let ring = if error.is_some() {
             c.danger.border.alpha(0.16)
         } else {
-            c.surface_weak
+            c.icon_accent.alpha(0.32)
         };
         viewport = viewport.border(2., ring);
     } else {
@@ -556,8 +636,8 @@ fn field(
         .w_full()
         .grow(1.)
         .min_h(0.)
-        .gap(6.)
-        .child(text(label).font(k.ty.body_medium).color(c.text_base))
+        .gap(8.)
+        .child(text(label).font(k.ty.text_small_medium).color(c.text_muted))
         .child(
             col()
                 .w_full()

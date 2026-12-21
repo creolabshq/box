@@ -333,7 +333,7 @@ fn app() -> App<BoxApp> {
         setup: Some(|app: &mut BoxApp, waker| app.work.set_waker(waker)),
         poll: Some(BoxApp::poll),
         on_key: Some(BoxApp::shortcut),
-        ..AppSpec::new(APP.0, (1000., 680.), BoxApp::default, view::window)
+        ..AppSpec::new(APP.0, (1160., 740.), BoxApp::default, view::window)
     };
     // Closing the window only discards the session. Quitting is what installs a staged update.
     App::new(spec)

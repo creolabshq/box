@@ -98,6 +98,30 @@ fn agent_activity_opens_from_the_rail_without_the_tools_drawer() {
 }
 
 #[test]
+fn navigation_keeps_its_names_selection_and_focus_when_the_sidebar_collapses() {
+    let mut app = super::app().headless_runtime((1240., 720.), Env::default());
+    app.frame(0.);
+    app.focus_by_role("option", "Home");
+    press(&mut app, Key::Down);
+    for (width, labels) in [(1240., true), (460., false), (1240., true)] {
+        app.set_viewport((width, 500.), 1.);
+        app.frame(0.);
+        let tools = app.find_by_role("option", "Tools").unwrap();
+        assert!(tools.focused && tools.item_selected);
+        let nav = app.find_by_role("option", "Agent activity").unwrap();
+        assert_eq!(nav.rect[2] > 100., labels);
+        assert_eq!(
+            app.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("Agent activity")),
+            labels
+        );
+        let [x, _, w, _] = app.presented("copy").unwrap().0;
+        assert!(x + w <= width);
+    }
+}
+
+#[test]
 fn arrows_select_in_place_and_activation_returns_to_the_input() {
     let mut app = open_tool();
     app.paste("hello");
@@ -217,14 +241,14 @@ fn appearance_follows_the_current_system_only_without_an_override() {
             app.frame(0.);
             let copy = app.find_by_role("button", "Copy result").unwrap();
             let dark = override_dark.unwrap_or(system_dark);
-            assert_eq!(copy.fill, view::theme::kit(dark).c.bg_accent);
+            assert_eq!(copy.fill, view::theme::kit(dark, false).c.bg_accent);
         }
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
-fn embedded_figtree_covers_both_subsets_at_every_weight() {
+fn embedded_geist_covers_interface_and_encoded_text_offline() {
     use rune::text::{FontConfig, TextSystem, decode_woff2};
     use view::theme::{FAMILIES, FONTS};
     let mut system = TextSystem::with_config(
@@ -233,16 +257,19 @@ fn embedded_figtree_covers_both_subsets_at_every_weight() {
             .families(FAMILIES.0, FAMILIES.1)
             .system_fonts(false),
     );
-    for (i, weight) in [400., 500., 600., 700.].into_iter().enumerate() {
-        let fonts = &FONTS[2 * i..2 * i + 2];
-        let style = rune::TextStyle::new(14., weight);
-        for (sample, bytes) in ["é", "Ł"].into_iter().zip(fonts) {
+    let k = view::theme::kit(false, false);
+    for (style, bytes) in [
+        (k.ty.body, FONTS[0]),
+        (k.ty.body_medium, FONTS[0]),
+        (k.ty.mono, FONTS[1]),
+    ] {
+        let decoded = decode_woff2(bytes).unwrap();
+        for sample in ["é", "Ł", "0"] {
             let layout = system.layout_rich(sample, &[], style, 1., None);
             let mut runs = layout.lines().flat_map(|line| line.glyph_runs());
             let run = runs.next().unwrap();
             assert_ne!(run.glyphs().next().unwrap().id, 0);
-            let decoded = decode_woff2(bytes).unwrap();
-            assert!(run.run().font().blob.data() == decoded, "{weight} {sample}");
+            assert!(run.run().font().blob.data() == decoded, "{sample}");
         }
     }
 }
@@ -256,21 +283,36 @@ fn accent_controls_keep_their_contrast_in_both_appearances() {
         let (a, b) = (fg.luminance(), bg.luminance());
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
     };
-    for dark in [false, true] {
-        let c = &view::theme::kit(dark).c;
+    for (dark, contrast_mode) in [(false, false), (true, false), (false, true), (true, true)] {
+        let c = &view::theme::kit(dark, contrast_mode).c;
         let selected = over(c.surface_weak, c.page);
-        for overlay in [Color::TRANSPARENT, c.hover, c.pressed] {
+        for overlay in [Color::TRANSPARENT, c.contrast_hover, c.contrast_pressed] {
             assert!(contrast(c.submit_fg, over(overlay, c.bg_accent)) >= 4.5);
+        }
+        for overlay in [Color::TRANSPARENT, c.hover, c.pressed] {
             assert!(contrast(c.text_accent, over(overlay, selected)) >= 4.5);
         }
-        let lanes = [c.page, c.bg_base].map(|under| over(c.bg_button_neutral, under));
-        let cards = [c.page, c.bg_base]
-            .into_iter()
-            .flat_map(|under| [c.hover, c.pressed].map(|overlay| over(overlay, under)));
-        for surface in [c.page, c.bg_base].into_iter().chain(lanes).chain(cards) {
+        let surfaces = [
+            c.page,
+            c.bg_base,
+            c.surface_base,
+            c.surface_raised,
+            c.surface_weak,
+        ];
+        for surface in surfaces.into_iter().flat_map(|under| {
+            [Color::TRANSPARENT, c.hover, c.pressed].map(|overlay| over(overlay, under))
+        }) {
             assert!(contrast(c.border_focus, surface) >= 3.);
-            assert!(contrast(c.text_muted, surface) >= 4.5);
-            assert!(contrast(c.danger.fg, surface) >= 4.5);
+            for ink in [
+                c.text_muted,
+                c.text_faint,
+                c.danger.fg,
+                c.success.fg,
+                c.info.fg,
+                c.warning.fg,
+            ] {
+                assert!(contrast(ink, surface) >= 4.5, "{ink:?} on {surface:?}");
+            }
         }
     }
 }
@@ -278,7 +320,7 @@ fn accent_controls_keep_their_contrast_in_both_appearances() {
 #[test]
 fn disabled_copy_dims_the_entire_button_in_both_appearances() {
     let mut app = open_tool();
-    for (dark, accent) in [(false, 0xff5015), (true, 0xff632a)] {
+    for (dark, accent) in [(false, 0x0a0a0a), (true, 0xf9fbff)] {
         app.set_system_dark(dark);
         app.frame(0.);
         app.settle_all();

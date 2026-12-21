@@ -21,7 +21,7 @@ binary="$app/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$plist")"
 [ "$(plutil -extract CFBundleIconFile raw "$plist")" = box.icns ]
 [ "$(plutil -extract LSMinimumSystemVersion raw "$plist")" = 15.0 ]
 cmp "$(dirname "$0")/../resources/brand/box.icns" "$app/Contents/Resources/box.icns"
-cmp "$(dirname "$0")/../resources/figtree.LICENSE.txt" "$app/Contents/Resources/figtree.LICENSE.txt"
+cmp "$(dirname "$0")/../resources/Geist.LICENSE.txt" "$app/Contents/Resources/Geist.LICENSE.txt"
 [ "$(vtool -show-build "$binary" | awk '$1 == "minos" {print $2}')" = 15.0 ]
 [ "$(find "$app" -type f \( -perm -100 -o -perm -010 -o -perm -001 \))" = "$binary" ]
 otool -L "$binary" | awk '

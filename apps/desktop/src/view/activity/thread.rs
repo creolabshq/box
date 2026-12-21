@@ -70,14 +70,14 @@ fn badge(project: Option<&Project>, k: &Kit) -> El {
 
 fn mark(p: &Project, ink: Color) -> El {
     let mark = p.mark.clone().unwrap_or_else(|| initials(&p.title));
-    el().size(16., 16.)
+    el().size(18., 18.)
         .radius(4.)
         .center()
-        .fill(ink.alpha(0.14))
+        .fill(ink.alpha(0.10))
         .child(
             text(mark)
                 .truncate()
-                .font(TextStyle::new(8., 700.).lh(12.))
+                .font(TextStyle::new(9., 600.).lh(12.))
                 .color(ink),
         )
 }
@@ -99,14 +99,14 @@ pub(super) fn heading(name: &str, cards: &[Card], k: &Kit) -> El {
         .center_y()
         .gap(8.)
         .px(6.)
-        .pt(7.)
-        .pb(4.)
+        .pt(4.)
+        .pb(2.)
         .child(icon(&icons::THREADS, 14.).color(muted))
         .child(
             text(name)
                 .truncate()
                 .grow(1.)
-                .font(k.ty.body_medium)
+                .font(k.ty.text_small_medium)
                 .color(k.c.text_base)
                 .a11y_hidden()
                 .help(name),
@@ -131,11 +131,7 @@ fn status(thread: &MainThread, view: View, k: &Kit, now: i64, selected: bool) ->
     let c = &k.c;
     let compact = thread.group.is_some();
     let minutes = thread.updated.map(|at| now.saturating_sub(at) / 60_000);
-    let time = || {
-        text(age(minutes))
-            .font(k.ty.small.lh(16.))
-            .color(c.text_muted)
-    };
+    let time = || text(age(minutes)).font(k.ty.small).color(c.text_faint);
     let show_done =
         thread.status == Status::Completed && (selected || minutes.is_some_and(|m| m <= 0));
     if view == View::Kanban
@@ -164,14 +160,14 @@ fn status(thread: &MainThread, view: View, k: &Kit, now: i64, selected: bool) ->
         .center_y()
         .gap(4.)
         .children(glyph.map(|glyph| icon(glyph, 13.).color(color)))
-        .children((!compact).then(|| text(label).font(k.ty.small_medium.lh(16.)).color(color)))
+        .children((!compact).then(|| text(label).font(k.ty.small_medium).color(color)))
         .children((!compact && !show_done).then(time))
 }
 
 fn details(card: &Card, k: &Kit, name: &mut Vec<String>) -> El {
     let c = &k.c;
     let thread = card.thread;
-    let small = k.ty.small.lh(16.);
+    let small = k.ty.small;
     let device = if card.local {
         &icons::LAPTOP
     } else {
@@ -181,13 +177,13 @@ fn details(card: &Card, k: &Kit, name: &mut Vec<String>) -> El {
         .w_full()
         .center_y()
         .gap(6.)
-        .child(icon(device, 14.).color(c.text_muted))
+        .child(icon(device, 14.).color(c.icon_muted))
         .child(
             text(card.machine_name)
                 .truncate()
                 .grow(1.)
                 .font(small)
-                .color(c.text_muted),
+                .color(c.text_faint),
         );
     let metric = |glyph, value: String, color| {
         row()
@@ -295,13 +291,13 @@ pub(super) fn entry(
     let selected = connection.remembered.as_ref() == Some(&key);
     let title = text(&thread.title)
         .truncate()
-        .font(if selected {
+        .font(if selected || view == View::Kanban {
             k.ty.body_medium
         } else {
             k.ty.body
         })
         .color(c.text_base);
-    let small = |label: &str| text(label).font(k.ty.small.lh(16.)).color(c.text_muted);
+    let small = |label: &str| text(label).font(k.ty.small).color(c.text_faint);
     let top = row()
         .w_full()
         .center_y()
@@ -318,7 +314,7 @@ pub(super) fn entry(
     let content = content
         .w_full()
         .min_w(0.)
-        .gap(3.)
+        .gap(4.)
         .child(details)
         .children(wake.map(|at| small(&format!("Until {at}")).w_full().truncate()))
         .children(thread.wait.map(|wait| small(wait.label()).w_full().wrap()))
@@ -339,12 +335,24 @@ pub(super) fn entry(
         .w_full()
         .min_w(0.)
         .px(10.)
-        .py(8.)
-        .radius(7.)
+        .py(10.)
+        .radius(k.radius.md)
+        .border(
+            1.,
+            if selected {
+                c.border_strong
+            } else if view == View::Kanban {
+                c.border_base
+            } else {
+                Color::TRANSPARENT
+            },
+        )
         .fill(if selected {
             c.surface_weak
         } else if card.last_known.is_some() {
-            c.page
+            c.surface_base
+        } else if view == View::Kanban {
+            c.surface_raised
         } else {
             c.bg_base
         })
@@ -353,14 +361,16 @@ pub(super) fn entry(
         return entry;
     }
     let line = || el().fill(c.border_base).a11y_hidden();
+    let gap = if view == View::Kanban { 8. } else { 2. };
+    let joint = 20.;
     let stem = line()
         .w(1.)
-        .pin(Some(12.), Some(-2.), None, (!last).then_some(0.));
+        .pin(Some(12.), Some(-gap), None, (!last).then_some(0.));
     col()
         .key(format!("branch-{}", entry_key(thread)))
         .w_full()
         .pl(22.)
-        .child(if last { stem.h(20.) } else { stem })
-        .child(line().pin(Some(12.), Some(18.), None, None).size(8., 1.))
+        .child(if last { stem.h(gap + joint) } else { stem })
+        .child(line().pin(Some(12.), Some(joint), None, None).size(8., 1.))
         .child(entry)
 }

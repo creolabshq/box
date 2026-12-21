@@ -72,10 +72,11 @@ printf 'block drop out quick inet to ! 192.168.64.0/24\nblock drop out quick ine
    the result and check the Base64 with `pbpaste`. Then clear the input, choose Decode,
    paste, copy the result and run `pbpaste | xxd -p`. It must show the input bytes, here
    `65cc810d0af09f99820d0a`. For `A\0B`, decode `QQBC` and expect `410042`.
-3. Do the checks in *Packaged app on Apple Silicon* of the specification. Compare the
-   layout with variant D in both appearances, with and without Increase Contrast. Check
-   the [Box colors](../resources/brand/README.md), the empty Home page, the logo in the rail,
-   orange actions and focus, and red errors.
+3. Do the checks in *Packaged app on Apple Silicon* of the specification. Check
+   the [desktop theme](../resources/brand/README.md) in both appearances with
+   and without Increase Contrast. Check the empty Home page, logo, orange selection
+   markers and focus rings, and red errors. Resize across 1,000 pt and check
+   that the sidebar labels change without losing keyboard focus.
    The Dock icon follows the app appearance. Finder uses the light icon. Check the drawer
    at 639 and 640 pt, keyboard navigation, VoiceOver, repeated copies, error timing, privacy
    and appearance after a relaunch. If a Box release is available, install Box beside Box Dev
@@ -130,7 +131,7 @@ In each case A must still convert text afterwards.
 | 3f. Altered ZIP | Append one byte to a copy of the ZIP and upload it with `--clobber`. Install A and check manually. | “Box couldn't verify the update.” |
 | 3g. Wrong key | Sign with a new key from `rune-update-sign keygen --out other.seed` in place of `test.seed`. Install A and check manually. | As 3f. |
 | 3h. Wrong identity or target | Sign with `--app other`. Separately, sign with `darwin-x86_64=` in place of `darwin-aarch64=`. Install A and check manually each time. | As 3f. |
-| 3i. Staged app changed | Install A. Check manually and choose **Later**. Append a byte to `Contents/Resources/figtree.LICENSE.txt` in the staged copy that `find` shows. Click the ready action. Then quit. | “Box couldn't install the update.” with “Box 0.0.2 keeps running.” After the quit, 0.0.2 is still installed. |
+| 3i. Staged app changed | Install A. Check manually and choose **Later**. Append a byte to `Contents/Resources/Geist.LICENSE.txt` in the staged copy that `find` shows. Click the ready action. Then quit. | “Box couldn't install the update.” with “Box 0.0.2 keeps running.” After the quit, 0.0.2 is still installed. |
 | 3j. Same sequence, new bytes | Do this case last. Install A and check manually. Republish B as in [Rehearse with Box Dev](releasing.md#rehearse-with-box-dev), step 3. Check again. | As 3f. |
 
 For changed bundle IDs, teams and versions, run the `stage_box_dev_release` test in
