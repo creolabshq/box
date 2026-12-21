@@ -6,8 +6,10 @@ mod schedule;
 mod store;
 
 use crate::{BoxApp, Page};
+use box_core::activity::MainThread;
 pub use launch::Launcher;
 use rune::{AppHandle, Chord, ChordKey, ChordMod, KeyEvent, LiveRegion, Tx, WakeKey, prefs::Prefs};
+use rune_base64::URL_SAFE_NO_PAD;
 use rune_http::{Scheme, Url};
 pub use schedule::Connection;
 use std::{
@@ -20,6 +22,7 @@ pub use store::Credentials;
 use store::{Access, Removal, Store};
 
 const TIMER: WakeKey = WakeKey::new(4);
+const VIEW: &str = "activityView";
 const KEEP_SERVER: &str = "keepServerOnPendingRemoval";
 const REVOCATION_WARNING: &str = "unconfirmedRevocation";
 const UNAVAILABLE: &str = "Couldn’t connect. Check the address and make sure T3 Code is running.";
@@ -69,8 +72,38 @@ pub enum Screen {
     Connected(Box<Connection>),
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum View {
+    Kanban,
+    List,
+}
+
+impl View {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Kanban => "Kanban",
+            Self::List => "List",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Kanban => "kanban",
+            Self::List => "list",
+        }
+    }
+}
+
+pub fn entry_key(thread: &MainThread) -> String {
+    let machine = URL_SAFE_NO_PAD.encode(thread.machine.as_bytes());
+    let id = URL_SAFE_NO_PAD.encode(thread.id.as_bytes());
+    format!("thread-{machine}.{id}")
+}
+
 pub struct Activity {
     pub screen: Screen,
+    pub view: View,
+    pub view_unsaved: bool,
     pub workers: HashSet<String>,
     pub server: Option<Server>,
     pub error: Option<&'static str>,
@@ -114,6 +147,11 @@ impl Activity {
     ) -> Self {
         Self {
             screen: Screen::Picker,
+            view: match prefs.get::<String>(VIEW).as_deref() {
+                Some("List") => View::List,
+                _ => View::Kanban,
+            },
+            view_unsaved: false,
             workers: HashSet::new(),
             server: None,
             error: None,
@@ -141,6 +179,22 @@ impl Activity {
 
     pub fn name(&self) -> &'static str {
         self.store.name
+    }
+
+    pub fn set_view(&mut self, view: View, tx: &mut Tx) {
+        if self.view != view || self.view_unsaved {
+            self.view = view;
+            self.view_unsaved =
+                self.prefs.set(VIEW, view.label()).is_err() || !self.prefs.is_persistent();
+        }
+        let target = tx
+            .focused()
+            .filter(|_| tx.focus_within("main-threads"))
+            .unwrap_or(view.key())
+            .to_owned();
+        tx.focus(&target, tx.focus_visible());
+        tx.scroll_into_view(target);
+        tx.instant();
     }
 
     fn update_direct_link(&mut self, handler: Option<String>) {
@@ -184,7 +238,7 @@ impl Activity {
             Screen::Busy => "activity",
             Screen::Locked | Screen::CleanupFailed => "retry",
             Screen::Connected(connection) if connection.manage => "disconnect",
-            Screen::Connected(_) => "refresh",
+            Screen::Connected(_) => self.view.key(),
         }
     }
 

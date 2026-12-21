@@ -16,7 +16,7 @@ fn discover(t3: &T3, app: &mut App, link: Value) {
     call.reply(json!({"environmentId": MAC, "links": [link]}));
 }
 
-fn both(t3: &T3, app: &mut App) -> (Call, Call) {
+pub(super) fn both(t3: &T3, app: &mut App) -> (Call, Call) {
     discover(t3, app, cedar("reachable", NOW + DAY));
     project_lists(t3, app)
 }
@@ -51,7 +51,7 @@ fn threads(t3: &T3, app: &mut App, list: Call) -> Call {
     call
 }
 
-fn complete(t3: &T3, app: &mut App, list: Call, rows: Value) {
+pub(super) fn complete(t3: &T3, app: &mut App, list: Call, rows: Value) {
     threads(t3, app, list).reply(json!({"threads":rows, "nextCursor":null}));
 }
 
@@ -271,6 +271,7 @@ fn a_slow_machine_ages_during_its_read_without_delaying_manual_or_background_che
     click(&mut app, "home");
     click(&mut app, "activity");
     press(&mut app, Key::Tab);
+    assert_eq!(focused(&app), "Refresh");
     app.frame(24.5);
     assert_eq!(cards(&app)[0], request);
     assert_eq!(app.next_wake(), Some(Duration::from_millis(500)));
@@ -279,7 +280,7 @@ fn a_slow_machine_ages_during_its_read_without_delaying_manual_or_background_che
     assert_eq!(lanes(&app)[1].0, "In progress, 1 current");
     let last = format!("Last known {}. {request}", when(NOW));
     assert_eq!(cards(&app)[0], last);
-    assert_eq!(focused(&app), "Manage connection");
+    assert_eq!(focused(&app), "Refresh");
 
     discover(&t3, &mut app, cedar("reachable", NOW + DAY));
     let mac = t3.call(&mut app, TOKEN, "t3_project_list");

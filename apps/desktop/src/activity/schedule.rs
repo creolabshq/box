@@ -1,9 +1,12 @@
 use super::{
-    BoxApp, Removal, Screen, TIMER,
+    BoxApp, Removal, Screen, TIMER, View,
     check::{self, Error, Target},
+    entry_key,
     oauth::{self, Grant},
 };
-use box_core::activity::{Failure, Link, Machine, MainThread, next_change};
+use box_core::activity::{
+    Card, Failure, Link, Machine, MainThread, Status, board, list, next_change,
+};
 use rune::{AppHandle, Tx, WakeKey};
 use std::{
     collections::{HashMap, HashSet},
@@ -85,9 +88,17 @@ impl Source {
     }
 }
 
+#[derive(PartialEq)]
+struct Entry {
+    key: String,
+    status: Status,
+    last_known: bool,
+}
+
 pub struct Connection {
     pub grant: Grant,
     pub manage: bool,
+    pub remembered: Option<String>,
     pub direct_link: bool,
     pub rejected: Option<(String, String)>,
     expires: f64,
@@ -103,6 +114,7 @@ impl Connection {
             expires: now + grant.expires.saturating_sub(oauth::now()) as f64,
             grant,
             manage: false,
+            remembered: None,
             direct_link: false,
             rejected: None,
             next_check: now,
@@ -123,7 +135,7 @@ impl Connection {
             .threads(now)
             .iter()
             .find(|thread| thread.id == id && thread.visible(now))?;
-        Some((&source.machine.label, thread))
+        Some((&source.machine.name, thread))
     }
 
     pub(super) fn expired(&self, now: f64) -> bool {
@@ -139,10 +151,29 @@ impl Connection {
         tx.wake_at_key(TIMER, deadline);
     }
 
-    fn publish(&mut self, tx: &mut Tx, change: impl FnOnce(&mut Self)) {
+    fn order(&self, view: View, at: i64) -> Vec<Entry> {
+        let columns = board(self.machines(), at);
+        let entry = |card: &Card| Entry {
+            key: entry_key(card.thread),
+            status: card.thread.status,
+            last_known: card.last_known.is_some(),
+        };
+        match view {
+            View::Kanban => columns
+                .iter()
+                .flat_map(|column| &column.cards)
+                .map(entry)
+                .collect(),
+            View::List => list(&columns).map(entry).collect(),
+        }
+    }
+
+    fn publish(&mut self, view: View, tx: &mut Tx, change: impl FnOnce(&mut Self)) {
         let now = tx.unix_ms();
-        let previous = self.next_change.map_or(now, |at| now.min(at - 1));
-        self.update_board(tx, previous, change);
+        let previous = tx
+            .focus_within("main-threads")
+            .then(|| self.order(view, self.next_change.map_or(now, |at| now.min(at - 1))));
+        change(self);
         if let Some((machine, id)) = &self.rejected
             && self.thread(machine, id, now).is_none()
         {
@@ -156,16 +187,34 @@ impl Connection {
         }
         self.schedule(tx);
         tx.instant();
+        if let Some(order) = previous
+            && let Some(index) = order
+                .iter()
+                .position(|entry| Some(entry.key.as_str()) == tx.focused())
+        {
+            let current = self.order(view, now);
+            if current.get(..=index) == Some(&order[..=index]) {
+                return;
+            }
+            let present: HashSet<_> = current.into_iter().map(|entry| entry.key).collect();
+            let target = order[index..]
+                .iter()
+                .chain(order[..index].iter().rev())
+                .find(|entry| present.contains(&entry.key))
+                .map_or(view.key(), |entry| &entry.key);
+            tx.focus(target, tx.focus_visible());
+            tx.scroll_into_view(target);
+        }
     }
 
-    fn advance(&mut self, now: f64, tx: &mut Tx) -> bool {
+    fn advance(&mut self, now: f64, view: View, tx: &mut Tx) -> bool {
         let wall = tx.unix_ms();
         if !self.next_change.is_some_and(|at| wall >= at)
             && !self.sources.iter().any(|s| s.timed_out(now))
         {
             return false;
         }
-        self.publish(tx, |connection| {
+        self.publish(view, tx, |connection| {
             for source in &mut connection.sources {
                 source.machine.expire(wall);
                 if !source.machine.link().reachable() {
@@ -196,7 +245,7 @@ impl Connection {
                 Some(mut source)
                     if (source.machine.link() == Link::Local) == (link == Link::Local) =>
                 {
-                    source.machine.label = target.label;
+                    source.machine.name = target.label;
                     source
                 }
                 _ => Source::new(target),
@@ -223,7 +272,7 @@ impl BoxApp {
             self.end_connection(Removal::Reconnect, tx);
             return true;
         }
-        let changed = connection.advance(now, tx);
+        let changed = connection.advance(now, self.activity.view, tx);
         let due = now >= connection.next_check;
         if due {
             connection.next_check = now + CHECK_INTERVAL;
@@ -256,13 +305,14 @@ impl BoxApp {
             return self.end_connection(Removal::Reconnect, tx);
         }
         connection.discovering = false;
-        connection.advance(tx.clock(), tx);
+        let view = self.activity.view;
+        connection.advance(tx.clock(), view, tx);
         let Ok(targets) = result else {
-            return connection.publish(tx, Connection::unavailable);
+            return connection.publish(view, tx, Connection::unavailable);
         };
         let now = tx.unix_ms();
         let deadline = tx.clock() + READ_TIMEOUT;
-        connection.publish(tx, |connection| {
+        connection.publish(view, tx, |connection| {
             connection.replace_sources(targets, now);
             for source in &mut connection.sources {
                 source.check(
@@ -285,7 +335,8 @@ impl BoxApp {
         let Screen::Connected(connection) = &mut self.activity.screen else {
             return;
         };
-        connection.advance(tx.clock(), tx);
+        let view = self.activity.view;
+        connection.advance(tx.clock(), view, tx);
         let Some(index) = connection.sources.iter().position(|s| {
             s.reading
                 .as_ref()
@@ -299,14 +350,14 @@ impl BoxApp {
         let now = tx.unix_ms();
         match result {
             Err(Error::Unauthorized) => self.end_connection(Removal::Reconnect, tx),
-            Err(Error::ServerUnavailable(failure)) => connection.publish(tx, |connection| {
+            Err(Error::ServerUnavailable(failure)) => connection.publish(view, tx, |connection| {
                 connection.unavailable();
                 connection.sources[index].machine.fail(failure);
             }),
-            Err(Error::Failed(failure)) => connection.publish(tx, |connection| {
+            Err(Error::Failed(failure)) => connection.publish(view, tx, |connection| {
                 connection.sources[index].fail(failure);
             }),
-            Ok(threads) => connection.publish(tx, |connection| {
+            Ok(threads) => connection.publish(view, tx, |connection| {
                 let source = &mut connection.sources[index];
                 source.reading = None;
                 source.machine.complete(now, threads);

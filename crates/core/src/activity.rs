@@ -191,16 +191,16 @@ impl Link {
 
 #[derive(Default)]
 pub struct Machine {
-    pub label: String,
+    pub name: String,
     link: Link,
     result: Option<(i64, Vec<MainThread>)>,
     failure: Option<Failure>,
 }
 
 impl Machine {
-    pub fn new(label: String) -> Self {
+    pub fn new(name: String) -> Self {
         Self {
-            label,
+            name,
             ..Self::default()
         }
     }
@@ -277,7 +277,7 @@ impl Machine {
 #[derive(Clone, Copy)]
 pub struct Card<'a> {
     pub thread: &'a MainThread,
-    pub machine_label: &'a str,
+    pub machine_name: &'a str,
     pub last_known: Option<i64>,
 }
 
@@ -285,6 +285,16 @@ pub struct Column<'a> {
     pub status: Status,
     pub current: usize,
     pub cards: Vec<Card<'a>>,
+}
+
+pub fn list<'a>(columns: &'a [Column<'a>]) -> impl Iterator<Item = &'a Card<'a>> {
+    let current = columns
+        .iter()
+        .flat_map(|column| &column.cards[..column.current]);
+    let last_known = columns
+        .iter()
+        .flat_map(|column| &column.cards[column.current..]);
+    current.chain(last_known)
 }
 
 pub fn board<'a>(machines: impl IntoIterator<Item = &'a Machine>, now: i64) -> Vec<Column<'a>> {
@@ -301,7 +311,7 @@ pub fn board<'a>(machines: impl IntoIterator<Item = &'a Machine>, now: i64) -> V
                 .filter(move |thread| thread.visible(now))
                 .map(move |thread| Card {
                     thread,
-                    machine_label: &machine.label,
+                    machine_name: &machine.name,
                     last_known,
                 })
         })
@@ -671,10 +681,10 @@ mod tests {
     #[test]
     fn a_link_loses_its_result_at_expiry_even_if_the_machine_is_offline() {
         let mut cedar = checked(NOW, [thread("cedar", "proof", AwaitingResponse, Some(NOW))]);
-        cedar.label = "Cedar".into();
+        cedar.name = "Cedar".into();
         cedar.set_link(Link::Unreachable(NOW + 500), NOW);
         assert_eq!(cedar.state(NOW), State::LastKnown(NOW));
-        assert_eq!(board([&cedar], NOW)[0].cards[0].machine_label, "Cedar");
+        assert_eq!(board([&cedar], NOW)[0].cards[0].machine_name, "Cedar");
         assert_eq!(next_change([&cedar], NOW), Some(NOW + 500));
         cedar.expire(NOW + 499);
         assert_eq!(cedar.threads(NOW + 499).len(), 1);
