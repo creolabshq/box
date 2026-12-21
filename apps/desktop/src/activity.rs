@@ -1,11 +1,15 @@
 mod check;
 mod http;
+mod inactive;
 mod launch;
 mod oauth;
 mod store;
 
 use crate::{BoxApp, Page};
-use box_core::activity::{Card, Failure, Machine, MainThread, Status, board, list, next_change};
+use box_core::activity::{
+    Card, Failure, Inactive, Machine, MainThread, Status, board, list, next_change,
+};
+use inactive::InactiveThreads;
 pub use launch::Launcher;
 use rune::{AppHandle, Chord, ChordKey, ChordMod, KeyEvent, LiveRegion, Tx, WakeKey, prefs::Prefs};
 use rune_base64::URL_SAFE_NO_PAD;
@@ -124,8 +128,8 @@ impl Connection {
         std::iter::once(&self.this_mac).chain(&self.linked)
     }
 
-    fn order(&self, view: View, at: i64) -> Vec<Entry> {
-        let columns = board(self.machines(), at);
+    fn order(&self, view: View, at: i64, inactive: Inactive) -> Vec<Entry> {
+        let columns = board(self.machines(), at, inactive);
         let entry = |card: &Card| Entry {
             key: entry_key(card.thread),
             status: card.thread.status,
@@ -141,13 +145,20 @@ impl Connection {
         }
     }
 
-    fn update(&mut self, view: View, tx: &mut Tx, change: impl FnOnce(&mut Self)) {
+    fn update(
+        &mut self,
+        view: View,
+        inactive: Inactive,
+        tx: &mut Tx,
+        change: impl FnOnce(&mut Self),
+    ) {
         let now = tx.unix_ms();
-        let previous = tx
-            .focus_within("main-threads")
-            .then(|| self.order(view, self.changes_at.map_or(now, |at| now.min(at - 1))));
+        let previous = tx.focus_within("main-threads").then(|| {
+            let at = self.changes_at.map_or(now, |at| now.min(at - 1));
+            self.order(view, at, inactive)
+        });
         change(self);
-        self.changes_at = next_change(self.machines(), now);
+        self.changes_at = next_change(self.machines(), now, inactive);
         if let Some(at) = self.changes_at {
             tx.wake_at_unix_key(VISIBILITY, at);
         } else {
@@ -158,7 +169,7 @@ impl Connection {
                 .iter()
                 .position(|entry| Some(entry.key.as_str()) == tx.focused())
         {
-            let current = self.order(view, now);
+            let current = self.order(view, now, inactive);
             if current.get(..=index) == Some(&order[..=index]) {
                 return;
             }
@@ -176,6 +187,7 @@ impl Connection {
 
 pub struct Activity {
     pub screen: Screen,
+    pub inactive: InactiveThreads,
     pub view: View,
     pub view_unsaved: bool,
     pub server: Option<Server>,
@@ -220,6 +232,7 @@ impl Activity {
     ) -> Self {
         Self {
             screen: Screen::Picker,
+            inactive: InactiveThreads::load(&prefs),
             view: match prefs.get::<String>(VIEW).as_deref() {
                 Some("List") => View::List,
                 _ => View::Kanban,
@@ -537,14 +550,15 @@ impl BoxApp {
             return;
         };
         let view = self.activity.view;
+        let inactive = self.activity.inactive.filter;
         let now = tx.unix_ms();
         match read {
             check::Read::Unauthorized => return self.end_connection(Removal::Reconnect, tx),
             check::Read::Complete(threads) => {
-                connection.update(view, tx, |c| c.this_mac.complete(now, threads))
+                connection.update(view, inactive, tx, |c| c.this_mac.complete(now, threads))
             }
             check::Read::Failed(failure) => {
-                connection.update(view, tx, |c| c.this_mac.fail(failure))
+                connection.update(view, inactive, tx, |c| c.this_mac.fail(failure))
             }
         }
         connection.next_check = tx.clock() + 30.;
@@ -699,7 +713,12 @@ impl BoxApp {
             }
             let changed = connection.changes_at.is_some_and(|at| tx.unix_ms() >= at);
             if changed {
-                connection.update(self.activity.view, tx, |_| {});
+                connection.update(
+                    self.activity.view,
+                    self.activity.inactive.filter,
+                    tx,
+                    |_| {},
+                );
             }
             if now >= connection.next_check {
                 connection.next_check = f64::INFINITY;

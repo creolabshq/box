@@ -1,9 +1,23 @@
-use std::{cmp::Reverse, collections::HashMap, fmt::Write};
+use std::{cmp::Reverse, collections::HashMap, fmt::Write, num::NonZeroU64};
 
 pub const SCHEME: &str = "t3code";
 const DAY: i64 = 86_400_000;
-const INACTIVE_FOR: i64 = 7 * DAY;
 const CURRENT_FOR: i64 = 60_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Inactive {
+    Hide,
+    ShowFor(NonZeroU64),
+    AlwaysShow,
+}
+
+pub const DEFAULT_DAYS: NonZeroU64 = NonZeroU64::new(7).unwrap();
+
+impl Default for Inactive {
+    fn default() -> Self {
+        Self::ShowFor(DEFAULT_DAYS)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Status {
@@ -124,23 +138,30 @@ impl MainThread {
         route
     }
 
-    pub fn visible(&self, now: i64) -> bool {
+    pub fn visible(&self, now: i64, inactive: Inactive) -> bool {
         if self.snoozed_until.is_some_and(|until| now < until) {
             return false;
         }
-        self.status.active()
-            || !self.settled
-                && self
-                    .updated
-                    .is_none_or(|updated| now - updated < INACTIVE_FOR)
+        if self.status.active() {
+            return true;
+        }
+        !self.settled
+            && inactive != Inactive::Hide
+            && self.expires(inactive).is_none_or(|at| now < at)
     }
 
-    fn changes(&self) -> impl Iterator<Item = i64> {
-        let ages = !self.status.active() && !self.settled;
+    fn expires(&self, inactive: Inactive) -> Option<i64> {
+        let Inactive::ShowFor(days) = inactive else {
+            return None;
+        };
+        let at = i128::from(self.updated?) + i128::from(days.get()) * i128::from(DAY);
+        i64::try_from(at).ok()
+    }
+
+    fn changes(&self, inactive: Inactive) -> impl Iterator<Item = i64> {
         let leaves = self
-            .updated
-            .filter(|_| ages)
-            .map(|updated| updated + INACTIVE_FOR);
+            .expires(inactive)
+            .filter(|_| !self.status.active() && !self.settled);
         [self.snoozed_until.filter(|&until| until < i64::MAX), leaves]
             .into_iter()
             .flatten()
@@ -234,7 +255,11 @@ pub fn list<'a>(columns: &'a [Column<'a>]) -> impl Iterator<Item = &'a Card<'a>>
     current.chain(last_known)
 }
 
-pub fn board<'a>(machines: impl IntoIterator<Item = &'a Machine>, now: i64) -> Vec<Column<'a>> {
+pub fn board<'a>(
+    machines: impl IntoIterator<Item = &'a Machine>,
+    now: i64,
+    inactive: Inactive,
+) -> Vec<Column<'a>> {
     let mut cards: Vec<_> = machines
         .into_iter()
         .flat_map(|machine| {
@@ -245,7 +270,7 @@ pub fn board<'a>(machines: impl IntoIterator<Item = &'a Machine>, now: i64) -> V
             machine
                 .threads()
                 .iter()
-                .filter(move |thread| thread.visible(now))
+                .filter(move |thread| thread.visible(now, inactive))
                 .map(move |thread| Card {
                     thread,
                     machine_name: &machine.name,
@@ -275,7 +300,11 @@ pub fn board<'a>(machines: impl IntoIterator<Item = &'a Machine>, now: i64) -> V
         .collect()
 }
 
-pub fn next_change<'a>(machines: impl IntoIterator<Item = &'a Machine>, now: i64) -> Option<i64> {
+pub fn next_change<'a>(
+    machines: impl IntoIterator<Item = &'a Machine>,
+    now: i64,
+    inactive: Inactive,
+) -> Option<i64> {
     machines
         .into_iter()
         .flat_map(|machine| {
@@ -286,7 +315,7 @@ pub fn next_change<'a>(machines: impl IntoIterator<Item = &'a Machine>, now: i64
             machine
                 .threads()
                 .iter()
-                .flat_map(MainThread::changes)
+                .flat_map(move |thread| thread.changes(inactive))
                 .chain(stale)
         })
         .filter(|&at| at > now)
@@ -458,23 +487,29 @@ mod tests {
     #[test]
     fn visibility_applies_snooze_activity_settlement_then_age() {
         let edge = NOW - 7 * DAY;
+        let choices = [Inactive::Hide, Inactive::default(), Inactive::AlwaysShow];
+        let all = [true; 3];
+        let none = [false; 3];
+        let recent = [false, true, true];
+        let old = [false, false, true];
         for (status, settled, snoozed_until, updated, expected) in [
-            (AwaitingResponse, false, Some(NOW + 1), Some(NOW), false),
-            (Idle, false, Some(NOW + 1), None, false),
-            (AwaitingResponse, true, None, Some(NOW - 30 * DAY), true),
-            (InProgress, true, None, Some(NOW - 30 * DAY), true),
-            (Waiting, true, None, None, true),
-            (AwaitingResponse, false, Some(NOW), Some(edge), true),
-            (Completed, true, None, Some(NOW), false),
-            (Unknown, true, None, None, false),
-            (Failed, false, None, Some(edge + 1), true),
-            (Failed, false, None, Some(edge), false),
-            (Unknown, false, None, Some(NOW - 2 * HOUR), true),
-            (Unknown, false, None, Some(NOW - 8 * DAY), false),
-            (Idle, false, None, None, true),
-            (Completed, false, None, Some(NOW + HOUR), true),
-            (Completed, false, Some(NOW), Some(edge + 1), true),
-            (Completed, false, Some(NOW + 1), Some(edge + 1), false),
+            (AwaitingResponse, false, Some(NOW + 1), Some(NOW), none),
+            (Idle, false, Some(NOW + 1), None, none),
+            (AwaitingResponse, true, None, Some(NOW - 30 * DAY), all),
+            (InProgress, true, None, Some(NOW - 30 * DAY), all),
+            (Waiting, true, None, None, all),
+            (AwaitingResponse, false, Some(NOW), Some(edge), all),
+            (Completed, true, None, Some(NOW), none),
+            (Unknown, true, None, None, none),
+            (Failed, false, None, Some(edge + 1), recent),
+            (Failed, false, None, Some(edge), old),
+            (Unknown, false, None, Some(NOW - 2 * HOUR), recent),
+            (Unknown, false, None, Some(NOW - 8 * DAY), old),
+            (Idle, false, None, None, recent),
+            (Completed, false, None, Some(NOW + HOUR), recent),
+            (Completed, false, Some(NOW), Some(edge + 1), recent),
+            (Completed, false, Some(NOW), Some(edge), old),
+            (Completed, false, Some(NOW + 1), Some(edge + 1), none),
         ] {
             let main = MainThread {
                 settled,
@@ -482,10 +517,72 @@ mod tests {
                 ..thread("this-mac", "trail", status, updated)
             };
             assert_eq!(
-                main.visible(NOW),
+                choices.map(|choice| main.visible(NOW, choice)),
                 expected,
                 "{status:?} settled {settled} snoozed {snoozed_until:?} updated {updated:?}"
             );
+        }
+    }
+
+    #[test]
+    fn changing_the_window_refilters_current_and_last_known_results_without_a_check() {
+        let mac = checked(NOW, [thread("this-mac", "trail", Failed, Some(NOW - DAY))]);
+        let mut cedar = checked(
+            NOW,
+            [
+                thread("cedar", "trail", Failed, Some(NOW - DAY + 1)),
+                thread("cedar", "map", Failed, None),
+            ],
+        );
+        cedar.fail(Failure::Unavailable);
+        let machines = [&mac, &cedar];
+        let one_day = Inactive::ShowFor(NonZeroU64::MIN);
+        let results = |now, choice| layout(&board(machines, now, choice));
+        let current = ("this-mac", "trail", false);
+        let last_known = ("cedar", "trail", true);
+        let unknown = ("cedar", "map", true);
+        assert_eq!(results(NOW, Inactive::Hide), []);
+        for choice in [Inactive::AlwaysShow, Inactive::ShowFor(NonZeroU64::MAX)] {
+            assert_eq!(
+                results(NOW, choice),
+                [(Failed, 1, vec![current, last_known, unknown])]
+            );
+            assert_eq!(next_change(machines, NOW, choice), Some(NOW + 60_000));
+        }
+        assert_eq!(
+            results(NOW, one_day),
+            [(Failed, 0, vec![last_known, unknown])]
+        );
+        assert_eq!(next_change(machines, NOW, one_day), Some(NOW + 1));
+        assert_eq!(results(NOW + 1, one_day), [(Failed, 0, vec![unknown])]);
+    }
+
+    #[test]
+    fn the_same_main_thread_can_resume_clear_a_request_and_return_after_an_edit() {
+        let mut mac = Machine::default();
+        let mut trail = thread("this-mac", "trail", Completed, Some(NOW - 8 * DAY));
+        for (status, settled, updated, visible) in [
+            (Completed, true, false, false),
+            (InProgress, true, false, true),
+            (AwaitingResponse, false, false, true),
+            (Completed, false, false, false),
+            (Completed, false, true, true),
+        ] {
+            trail.status = status;
+            trail.settled = settled;
+            if updated {
+                trail.updated = Some(NOW);
+            }
+            mac.complete(NOW, [trail.clone()]);
+            let columns = board([&mac], NOW, Inactive::default());
+            if visible {
+                assert_eq!(
+                    layout(&columns),
+                    [(status, 1, vec![("this-mac", "trail", false)])]
+                );
+            } else {
+                assert!(columns.is_empty());
+            }
         }
     }
 
@@ -572,7 +669,7 @@ mod tests {
             ],
         );
         assert_eq!(
-            layout(&board([&mac, &cedar], NOW)),
+            layout(&board([&mac, &cedar], NOW, Inactive::default())),
             [
                 (AwaitingResponse, 1, vec![("this-mac", "ask", false)]),
                 (InProgress, 1, vec![("this-mac", "trail", false)]),
@@ -633,7 +730,7 @@ mod tests {
             )],
         );
         cedar.fail(Failure::Unavailable);
-        let columns = board([&cedar, &mac], NOW + 1);
+        let columns = board([&cedar, &mac], NOW + 1, Inactive::default());
         assert_eq!(
             layout(&columns),
             [(
@@ -649,35 +746,45 @@ mod tests {
         assert_eq!(columns[0].cards[1].last_known, Some(NOW));
         cedar.complete(NOW + 2, []);
         assert_eq!(
-            layout(&board([&cedar, &mac], NOW + 2)),
+            layout(&board([&cedar, &mac], NOW + 2, Inactive::default())),
             [(AwaitingResponse, 1, vec![("this-mac", "oldest", false)])]
         );
     }
 
     #[test]
     fn last_known_results_still_age_out_and_reappear_when_a_snooze_ends() {
-        let old = thread("cedar", "proof", Completed, Some(NOW - 7 * DAY + HOUR));
+        let choice = Inactive::ShowFor(NonZeroU64::new(2).unwrap());
+        let old = thread("cedar", "proof", Completed, Some(NOW - 2 * DAY + HOUR));
         let mut napping = thread("cedar", "nap", Completed, Some(NOW));
         napping.snoozed_until = Some(NOW + 2 * HOUR);
         let cedar = checked(NOW, [old, napping]);
         assert_eq!(
-            layout(&board([&cedar], NOW)),
+            layout(&board([&cedar], NOW, choice)),
             [(Completed, 1, vec![("cedar", "proof", false)])]
         );
-        assert_eq!(next_change([&cedar], NOW), Some(NOW + 60_000));
+        assert_eq!(next_change([&cedar], NOW, choice), Some(NOW + 60_000));
         assert_eq!(
-            layout(&board([&cedar], NOW + 60_000)),
+            layout(&board([&cedar], NOW + 60_000, choice)),
             [(Completed, 0, vec![("cedar", "proof", true)])]
         );
-        assert_eq!(next_change([&cedar], NOW + 60_000), Some(NOW + HOUR));
-        assert_eq!(layout(&board([&cedar], NOW + HOUR)), []);
-        assert_eq!(next_change([&cedar], NOW + HOUR), Some(NOW + 2 * HOUR));
         assert_eq!(
-            layout(&board([&cedar], NOW + 2 * HOUR)),
+            next_change([&cedar], NOW + 60_000, choice),
+            Some(NOW + HOUR)
+        );
+        assert_eq!(layout(&board([&cedar], NOW + HOUR, choice)), []);
+        assert_eq!(
+            next_change([&cedar], NOW + HOUR, choice),
+            Some(NOW + 2 * HOUR)
+        );
+        assert_eq!(
+            layout(&board([&cedar], NOW + 2 * HOUR, choice)),
             [(Completed, 0, vec![("cedar", "nap", true)])]
         );
-        assert_eq!(next_change([&cedar], NOW + 2 * HOUR), Some(NOW + 7 * DAY));
-        assert_eq!(layout(&board([&cedar], NOW + 7 * DAY)), []);
-        assert_eq!(next_change([&cedar], NOW + 7 * DAY), None);
+        assert_eq!(
+            next_change([&cedar], NOW + 2 * HOUR, choice),
+            Some(NOW + 2 * DAY)
+        );
+        assert_eq!(layout(&board([&cedar], NOW + 2 * DAY, choice)), []);
+        assert_eq!(next_change([&cedar], NOW + 2 * DAY, choice), None);
     }
 }

@@ -89,6 +89,7 @@ pub fn window(app: &BoxApp, cx: &mut Cx<BoxApp>) -> El {
         Page::Base64 => editor(app, k).key("editor"),
         Page::Activity => activity::page(&app.activity, k, cx),
     };
+    let mut overlays = Vec::new();
     let mut window = row()
         .key("window")
         .w_full()
@@ -109,7 +110,7 @@ pub fn window(app: &BoxApp, cx: &mut Cx<BoxApp>) -> El {
                 .grow(1.)
                 .min_w(0.)
                 .h_full()
-                .child(header(app, k, compact, docked, inset))
+                .child(header(app, k, compact, docked, inset, &mut overlays))
                 .child(el().h(1.).w_full().fill(c.border_muted))
                 .child(content),
         );
@@ -138,7 +139,7 @@ pub fn window(app: &BoxApp, cx: &mut Cx<BoxApp>) -> El {
                 .child(panel),
         );
     }
-    window
+    window.children(overlays)
 }
 
 fn rail(app: &BoxApp, k: &Kit) -> El {
@@ -301,7 +302,14 @@ fn with_status(row: El, app: &BoxApp, k: &Kit) -> El {
         .child(el().size(6., 6.).radius(3.).fill(color).a11y_hidden())
 }
 
-fn header(app: &BoxApp, k: &Kit, compact: bool, docked: bool, inset: f32) -> El {
+fn header(
+    app: &BoxApp,
+    k: &Kit,
+    compact: bool,
+    docked: bool,
+    inset: f32,
+    overlays: &mut Vec<El>,
+) -> El {
     let c = &k.c;
     let title = match app.page {
         Page::Home => "Home",
@@ -329,13 +337,16 @@ fn header(app: &BoxApp, k: &Kit, compact: bool, docked: bool, inset: f32) -> El 
     if app.page == Page::Activity
         && matches!(&app.activity.screen, crate::activity::Screen::Connected(connection) if !connection.manage)
     {
-        return bar.child(activity::switch(app.activity.view, k)).child(
-            button(k, "refresh", "Refresh")
-                .size(32., 32.)
-                .help("Refresh")
-                .child(icon(&icons::REFRESH, 16.).color(c.text_base))
-                .on_press(BoxApp::refresh),
-        );
+        return bar
+            .child(activity::switch(app.activity.view, k))
+            .child(
+                button(k, "refresh", "Refresh")
+                    .size(32., 32.)
+                    .help("Refresh")
+                    .child(icon(&icons::REFRESH, 16.).color(c.text_base))
+                    .on_press(BoxApp::refresh),
+            )
+            .child(activity::inactive_settings(&app.activity, k, overlays));
     }
     if app.page != Page::Base64 {
         return bar;

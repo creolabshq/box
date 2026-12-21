@@ -45,10 +45,16 @@ error or returns focus to the switch.
 
 **Awaiting response** comes first. Each card or row shows the title,
 project, machine, any wait reason and the main thread’s last activity.
-Requests, work in progress and waits always show.
-Box hides other main threads that T3 Code reports as settled. It hides the
-rest 7 days after their last activity, or keeps them when that time is
-unknown. Box does not show subagents.
+Box hides snoozed main threads until the snooze ends. Requests, work in
+progress and waits then take priority over age and settlement. Box hides
+settled inactive main threads and all subagents.
+
+Use **Inactive main threads** beside **Refresh** to choose **Hide**,
+**Show for** or **Always show** for the remaining threads in both views.
+For **Show for**, enter a whole number of days starting at 1. The default
+is 7 days. Each day is 24 hours from the main thread’s last activity, even
+offline. Threads with an **Unknown** time stay visible under this limit.
+Select **Done** to save your choice. Box and Box Dev remember it separately.
 
 Box checks every 30 seconds. Select **Refresh** to check now. The time of
 the last complete check shows below **This Mac**. If a check fails, Box
