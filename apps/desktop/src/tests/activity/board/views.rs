@@ -259,6 +259,53 @@ fn snoozed_threads_wake_in_place_and_settled_threads_open_from_kanban() {
 }
 
 #[test]
+fn scrollbars_follow_overflow_and_drag_the_board_without_moving_focus() {
+    let t3 = T3::new();
+    let mut app = connect(&t3, Prefs::memory());
+    app.set_system_scroll_bars(rune::ScrollBars::WhenScrolling);
+    app.set_viewport((460., 400.), 1.);
+    let rows = ["a", "b", "c", "d", "e"].map(|id| thread(id, "field-guide", id, "running", NOW));
+    t3.check(&mut app, "dev-grant", projects(), rows.into());
+    wait(&mut app, |app| (cards(app).len() == 5).then_some(()));
+    click(&mut app, "activity");
+    press(&mut app, Key::Down);
+    let first = focused(&app);
+    let thumbs = |app: &mut App| {
+        app.frame(1.);
+        app.settle_all();
+        app.elements()
+            .into_iter()
+            .filter(|e| e.key.as_deref() == Some("thumb") && e.opacity > 0.)
+            .map(|e| e.visible)
+            .filter(|[_, _, w, h]| *w > 0. && *h > 0.)
+            .collect::<Vec<_>>()
+    };
+    let bars = thumbs(&mut app);
+    assert_eq!(bars.len(), 2);
+    let [left, top, width, height] = app.presented("activity-threads").unwrap().0;
+    assert!(
+        bars.iter()
+            .all(|[x, y, _, _]| *x >= left + width || *y >= top + height)
+    );
+    let [x, y, w, h] = bars.into_iter().find(|r| r[2] > r[3]).unwrap();
+    let (x, y) = (x + w / 2., y + h / 2.);
+    app.pointer_move(x, y);
+    app.pointer_down(x, y);
+    app.pointer_move(440., y);
+    app.frame(1. / 60.);
+    app.pointer_up(440., y);
+    app.frame(0.);
+    assert!(lanes(&app)[0].1[0] < 0.);
+    assert_eq!(focused(&app), first);
+    click(&mut app, "list");
+    let bars = thumbs(&mut app);
+    assert_eq!(bars.len(), 1);
+    assert!(bars[0][3] > bars[0][2]);
+    app.set_viewport((1160., 820.), 1.);
+    assert!(thumbs(&mut app).is_empty());
+}
+
+#[test]
 fn an_unchanged_check_leaves_the_scroll_position_alone() {
     let t3 = T3::new();
     let mut app = connect(&t3, Prefs::memory());

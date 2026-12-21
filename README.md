@@ -47,8 +47,9 @@ With the view switch in focus, use Left and Right to change views. Press
 Down or Return to reach the last thread you focused in this session, or
 the first available thread. Use Up and Down to move through threads and
 Left and Right to move between populated columns. Kanban keeps the columns
-in one row. Scroll horizontally to see more columns or vertically to see
-more threads. Escape dismisses a launch error or returns focus to the switch.
+in one row. Drag the bottom scroll bar to see more columns or the right
+scroll bar to see more threads. Each bar stays visible while its content
+overflows. Escape dismisses a launch error or returns focus to the switch.
 
 **Awaiting response** comes first. Each row shows the project above the
 thread title and the machine below it. The last line also shows the agent

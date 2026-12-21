@@ -1,6 +1,9 @@
 mod thread;
 
-use super::{button, icons, primary, segments, tactile_press, theme::TITLE};
+use super::{
+    button, icons, primary, segments, tactile_press,
+    theme::{TITLE, scroll_bar},
+};
 use crate::{
     BoxApp,
     activity::{Activity, Connection, Screen, Server, View, entry_key},
@@ -10,7 +13,7 @@ use rune::{
     Align, Cx, El, FocusGroupAxis, Icon, Key, KeyEvent, LiveRegion, LocalTime, Mods, ScrollSpec,
     Tx, col, el, icon, row, text,
 };
-use rune_kit::{Kit, Placement, Popover, TextInput};
+use rune_kit::{Kit, Placement, Popover, ScrollBar, TextInput};
 
 pub fn switch(view: View, k: &Kit) -> El {
     let choices = [View::Kanban, View::List].map(|choice| {
@@ -162,6 +165,8 @@ pub fn page(activity: &Activity, k: &Kit, cx: &Cx<BoxApp>) -> El {
         .w_full()
         .scroll(ScrollSpec::default())
         .child(col().w_full().min_h_frac(1.).center().child(body))
+        .scroll_bar_styled(scroll_bar(k))
+        .preserve_focus_on_press(true)
 }
 
 fn paragraph(k: &Kit, body: &str) -> El {
@@ -375,14 +380,18 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
             .font(k.ty.body)
             .color(c.text_muted)
     });
+    let bar = scroll_bar(k).gutter();
+    let gutter = bar.strip();
     let content = col()
         .w_full()
         .children(empty.map(|notice| notice.px(padding).pt(12.)))
         .children((!columns.is_empty()).then(|| {
             let entries = match activity.view {
-                View::Kanban => kanban(&columns, connection, k, now),
+                View::Kanban => kanban(&columns, connection, k, now)
+                    .pt(16.)
+                    .pb((16. - gutter).max(0.)),
                 View::List => entries(
-                    col().gap(2.),
+                    col().gap(2.).py(16.),
                     &list(&columns),
                     connection,
                     k,
@@ -393,8 +402,8 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
             entries
                 .key("main-threads")
                 .w_full()
-                .px(padding)
-                .py(16.)
+                .pl(padding)
+                .pr((padding - gutter).max(0.))
                 .role("group")
                 .label("Main threads")
                 .focus_group()
@@ -412,6 +421,7 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
                 })
         }));
     let header = col()
+        .key("activity-sources")
         .w_full()
         .max_h_frac(0.5)
         .scroll(ScrollSpec::default())
@@ -431,12 +441,26 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
                 "Box couldn’t save the view. Your choice applies until you quit Box.",
             )
             .px(padding)
-        }));
-    let viewport = col().grow(1.).min_h(0.).w_full();
+        }))
+        .scroll_bar_styled(scroll_bar(k))
+        .preserve_focus_on_press(true);
+    let viewport = col()
+        .key("activity-threads")
+        .grow(1.)
+        .min_h(0.)
+        .w_full()
+        .child(content);
     let viewport = match activity.view {
-        View::Kanban => viewport.scroll_xy(),
-        View::List => viewport.scroll(ScrollSpec::default()),
-    };
+        View::Kanban => viewport
+            .scroll_xy()
+            .scroll_bars_xy_styled(bar, bar)
+            .pb(gutter),
+        View::List => viewport
+            .scroll(ScrollSpec::default())
+            .scroll_bar_styled(bar),
+    }
+    .pr(gutter)
+    .preserve_focus_on_press(true);
     col()
         .key("activity-page")
         .grow(1.)
@@ -444,7 +468,7 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
         .w_full()
         .child(header)
         .child(el().h(1.).w_full().fill(c.border_muted))
-        .child(viewport.child(content))
+        .child(viewport)
 }
 
 fn kanban(columns: &[Column], connection: &Connection, k: &Kit, now: i64) -> El {

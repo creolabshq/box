@@ -11,7 +11,7 @@ use rune::{
     Color, ColorScheme, Cx, El, FocusGroupAxis, GridTrack, Icon, LiveRegion, ScrollSpec, Shadow,
     Spring, Tx, col, el, icon, row, text, text_input,
 };
-use rune_kit::Kit;
+use rune_kit::{Kit, ScrollBar};
 use theme::{FOCUS, PAGE_TITLE, TITLE};
 
 const RAIL: f32 = 76.;
@@ -662,12 +662,14 @@ fn field(
     } else if focused {
         border = c.border_focus;
     }
+    let bar = theme::scroll_bar(k);
     // Keep the focus or hover ring inside the border, even when the field is invalid.
     let mut viewport = col()
         .w_full()
         .grow(1.)
         .min_h(0.)
         .padding(10.)
+        .pr(bar.strip())
         .radius(k.radius.md - 1.)
         .scroll(ScrollSpec::default())
         .child(
@@ -709,7 +711,11 @@ fn field(
                 .fill(fill)
                 .border(1., border)
                 .hover_group_pointer()
-                .child(viewport),
+                .child(
+                    viewport
+                        .scroll_bar_styled(bar)
+                        .preserve_focus_on_press(true),
+                ),
         )
         .children(error.map(|message| {
             row()

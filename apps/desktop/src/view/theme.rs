@@ -1,5 +1,5 @@
 use rune::{Color, TextStyle};
-use rune_kit::{FocusRingMetrics, Kit};
+use rune_kit::{FocusRingMetrics, Kit, ScrollBarStyle};
 use std::sync::LazyLock;
 
 pub const FONTS: &[&[u8]] = &[
@@ -18,6 +18,14 @@ pub const FOCUS: FocusRingMetrics = FocusRingMetrics {
     width: 3.,
     offset: 0.,
 };
+
+pub fn scroll_bar(k: &Kit) -> ScrollBarStyle {
+    ScrollBarStyle::from_kit(k)
+        .always_visible()
+        .thumb(k.c.icon_muted)
+        .thumb_hover(k.c.text_muted)
+        .thumb_press(k.c.text_base)
+}
 
 pub fn kit(dark: bool, contrast: bool) -> &'static Kit {
     static LIGHT: LazyLock<Kit> = LazyLock::new(|| palette(false));
