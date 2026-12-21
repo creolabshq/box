@@ -28,6 +28,7 @@ pub(super) fn body(response: Response) -> Option<Value> {
 pub enum Reply {
     Data(Value),
     Unauthorized,
+    Unavailable,
     Failed,
 }
 
@@ -59,7 +60,7 @@ pub fn call(
         .header("Authorization", format!("Bearer {}", grant.token))
         .body(data);
     let Some(response) = send(request) else {
-        return Reply::Failed;
+        return Reply::Unavailable;
     };
     if response.status() == 401
         || response
@@ -67,6 +68,9 @@ pub fn call(
             .is_some_and(|s| s.contains("error=\"invalid_token\""))
     {
         return Reply::Unauthorized;
+    }
+    if matches!(response.status(), 502..=504) {
+        return Reply::Unavailable;
     }
     if response.status() != 200 {
         return Reply::Failed;

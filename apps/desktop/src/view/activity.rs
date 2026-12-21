@@ -3,14 +3,13 @@ use crate::{
     BoxApp,
     activity::{Activity, Connection, Screen, Server},
 };
-use box_core::activity::{Card, Column, MainThread, State, board, next_change};
+use box_core::activity::{Card, Column, MainThread, State, board};
 use rune::{
     Cx, El, FocusGroupAxis, Key, KeyEvent, LiveRegion, LocalTime, Mods, ScrollSpec, Tx, col, el,
     row, text,
 };
+use rune_base64::URL_SAFE_NO_PAD;
 use rune_kit::Kit;
-
-const MACHINE: &str = "This Mac";
 
 pub fn page(activity: &Activity, k: &Kit, cx: &Cx<BoxApp>) -> El {
     let c = &k.c;
@@ -168,18 +167,6 @@ fn notices(activity: &Activity, k: &Kit) -> Vec<El> {
 fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxApp>) -> El {
     let c = &k.c;
     let now = cx.unix_ms();
-    let machines = [&connection.this_mac];
-    if let Some(at) = next_change(machines, now) {
-        cx.wake_at_unix(at);
-    }
-    let state = connection.this_mac.state(now);
-    let checked = match state {
-        State::Loading => "Loading".to_owned(),
-        State::Incomplete => "Incomplete".to_owned(),
-        State::Unavailable => "Unavailable".to_owned(),
-        State::Checked(at) => format!("Checked {}", when(at)),
-        State::LastKnown(at) => format!("Last known {}", when(at)),
-    };
     let notices = notices(activity, k);
     let sources = row()
         .w_full()
@@ -188,17 +175,37 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
         .py(10.)
         .gap(12.)
         .center_y()
-        .child(text(MACHINE).font(k.ty.body_medium).color(c.text_base))
-        .child(text(checked).font(k.ty.text_small).color(c.text_muted))
+        .children(connection.machines().map(|machine| {
+            let checked = match machine.state(now) {
+                State::Loading => "Loading".to_owned(),
+                State::Incomplete => "Incomplete".to_owned(),
+                State::Unavailable => "Unavailable".to_owned(),
+                State::LinkExpired => "Link expired".to_owned(),
+                State::Checked(at) => format!("Checked {}", when(at)),
+                State::LastKnown(at) => format!("Last known {}", when(at)),
+            };
+            col()
+                .gap(2.)
+                .child(
+                    text(&machine.label)
+                        .wrap_anywhere()
+                        .font(k.ty.body_medium)
+                        .color(c.text_base),
+                )
+                .child(text(checked).font(k.ty.text_small).color(c.text_muted))
+        }))
         .child(el().grow(1.))
         .child(action(k, "manage", "Manage connection", false).on_press(BoxApp::manage_connection));
-    let columns = board(machines, now);
+    let columns = board(connection.machines(), now);
     let content = if columns.is_empty() {
-        let empty = matches!(state, State::Checked(_)).then(|| {
-            text("No matching activity")
-                .font(k.ty.body)
-                .color(c.text_muted)
-        });
+        let empty = connection
+            .machines()
+            .all(|m| matches!(m.state(now), State::Checked(_) | State::LinkExpired))
+            .then(|| {
+                text("No matching activity")
+                    .font(k.ty.body)
+                    .color(c.text_muted)
+            });
         col().w_full().padding(16.).children(empty)
     } else {
         el().w_full()
@@ -219,6 +226,7 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
         .grow(1.)
         .min_h(0.)
         .w_full()
+        .scroll(ScrollSpec::default())
         .children((!notices.is_empty()).then(|| {
             col()
                 .w_full()
@@ -230,14 +238,7 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
         }))
         .child(sources)
         .child(el().h(1.).w_full().fill(c.border_muted))
-        .child(
-            col()
-                .grow(1.)
-                .min_h(0.)
-                .w_full()
-                .scroll(ScrollSpec::default())
-                .child(content),
-        )
+        .child(content)
 }
 
 fn lane(column: &Column, k: &Kit) -> El {
@@ -289,6 +290,7 @@ fn lane(column: &Column, k: &Kit) -> El {
 fn card(card: &Card, k: &Kit) -> El {
     let c = &k.c;
     let thread = card.thread;
+    let machine = card.machine_label;
     let project = thread.project.as_deref().unwrap_or("Unknown project");
     let activity = thread.updated.map_or("Unknown".to_owned(), when);
     let mut name = Vec::new();
@@ -296,7 +298,7 @@ fn card(card: &Card, k: &Kit) -> El {
     name.push(thread.title.clone());
     name.push(thread.status.label().to_owned());
     name.extend(thread.wait.map(|wait| wait.label().to_owned()));
-    name.push(format!("{project}, {MACHINE}"));
+    name.push(format!("{project}, {machine}"));
     name.push(format!("Last activity {activity}"));
     let small = |value: &str| text(value).font(k.ty.small).color(c.text_muted);
     let content = col()
@@ -315,7 +317,8 @@ fn card(card: &Card, k: &Kit) -> El {
             row()
                 .w_full()
                 .gap(8.)
-                .child(small(MACHINE))
+                .flex_wrap()
+                .child(small(machine).wrap_anywhere())
                 .child(el().grow(1.))
                 .child(small(&activity)),
         )
@@ -340,8 +343,40 @@ fn card(card: &Card, k: &Kit) -> El {
 }
 
 fn key(thread: &MainThread) -> String {
-    let hex = |id: &str| id.bytes().map(|b| format!("{b:02x}")).collect::<String>();
-    format!("thread-{}-{}", hex(&thread.machine), hex(&thread.id))
+    let machine = URL_SAFE_NO_PAD.encode(thread.machine.as_bytes());
+    let id = URL_SAFE_NO_PAD.encode(thread.id.as_bytes());
+    format!("thread-{machine}.{id}")
+}
+
+impl Connection {
+    pub fn update_board(&mut self, tx: &mut Tx, previous: i64, change: impl FnOnce(&mut Self)) {
+        let Some(focused) = tx.focused().filter(|key| key.starts_with("thread-")) else {
+            return change(self);
+        };
+        let now = tx.unix_ms();
+        let order = board(self.machines(), previous)
+            .into_iter()
+            .flat_map(|column| column.cards)
+            .map(|card| key(card.thread))
+            .collect::<Vec<_>>();
+        change(self);
+        let Some(index) = order.iter().position(|key| key == focused) else {
+            return;
+        };
+        let visible = self
+            .machines()
+            .flat_map(|machine| machine.threads(now))
+            .filter(|thread| thread.visible(now))
+            .map(key)
+            .collect::<std::collections::HashSet<_>>();
+        if let Some(target) = order[index..]
+            .iter()
+            .chain(order[..index].iter().rev())
+            .find(|key| visible.contains(*key))
+        {
+            tx.focus(target, tx.focus_visible());
+        }
+    }
 }
 
 fn when(at: i64) -> String {
@@ -363,7 +398,7 @@ fn across_columns(app: &mut BoxApp, event: &KeyEvent, tx: &mut Tx) -> bool {
     else {
         return false;
     };
-    let columns = board([&connection.this_mac], tx.unix_ms());
+    let columns = board(connection.machines(), tx.unix_ms());
     let Some((index, place)) = columns.iter().enumerate().find_map(|(index, column)| {
         let place = column
             .cards

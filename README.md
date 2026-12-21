@@ -30,19 +30,22 @@ Open **Manage connection** to see the server and expiry date or to
 grants in the local Keychain. If Box cannot confirm revocation, revoke that
 edition’s entry in T3 Code under **Settings → Sharing & access**.
 
-## See this Mac’s main threads
+## See main threads across machines
 
-After you connect, **Agent activity** shows the main threads of all
-projects on this Mac on one board. **Awaiting response** comes first. Each
-card shows the title, project, machine, any wait reason and the main
-thread’s last activity. Requests, work in progress and waits always show.
+After you connect, **Agent activity** shows one board for all projects on
+this Mac and the machines linked directly to it in T3 Code.
+**Awaiting response** comes first. Each card shows the title, project,
+machine, any wait reason and the main thread’s last activity.
+Requests, work in progress and waits always show.
 Box hides other main threads that T3 Code reports as settled. It hides the
 rest 7 days after their last activity, or keeps them when that time is
 unknown. Box does not show subagents.
 
-Box checks every 30 seconds. Select **Refresh** to check now. The time of
-the last complete check shows beside **This Mac**. If a check fails, Box
-marks the earlier result **Last known** and leaves it out of the counts.
+Box checks every 30 seconds, even with the window closed. Select **Refresh**
+to check now. Each machine shows the date and time of its last complete
+check. If a check fails or 60 seconds pass without a complete check, Box
+keeps that machine’s cards under **Last known** and excludes them from the
+counts. If a link expires or is removed, Box clears that machine’s activity.
 Box only lists machines, projects and threads. It does not read messages.
 
 ## Check for updates

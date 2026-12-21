@@ -1,12 +1,13 @@
 mod check;
 mod http;
 mod oauth;
+mod schedule;
 mod store;
 
 use crate::{BoxApp, Page};
-use box_core::activity::{Failure, Machine};
-use rune::{Chord, ChordKey, ChordMod, KeyEvent, Tx, WakeKey, prefs::Prefs};
+use rune::{AppHandle, Chord, ChordKey, ChordMod, KeyEvent, Tx, WakeKey, prefs::Prefs};
 use rune_http::{Scheme, Url};
+pub use schedule::Connection;
 use std::{
     net::IpAddr,
     sync::{Arc, Weak},
@@ -63,14 +64,6 @@ pub enum Screen {
     Locked,
     CleanupFailed,
     Connected(Connection),
-}
-
-pub struct Connection {
-    pub grant: oauth::Grant,
-    pub manage: bool,
-    pub this_mac: Machine,
-    expires: f64,
-    next_check: f64,
 }
 
 pub struct Activity {
@@ -245,17 +238,7 @@ impl BoxApp {
             }
             Ok(Access::Active(grant)) => {
                 self.activity.server = None;
-                let expires = tx.clock() + grant.expires.saturating_sub(oauth::now()) as f64;
-                self.show_activity(
-                    Screen::Connected(Connection {
-                        grant,
-                        manage: false,
-                        this_mac: Machine::default(),
-                        expires,
-                        next_check: tx.clock(),
-                    }),
-                    tx,
-                );
+                self.show_activity(Screen::Connected(Connection::new(grant, tx.clock())), tx);
                 self.poll_activity(tx.clock(), tx);
             }
         }
@@ -273,15 +256,6 @@ impl BoxApp {
         }
     }
 
-    pub fn refresh(&mut self, tx: &mut Tx) {
-        if let Screen::Connected(connection) = &mut self.activity.screen
-            && connection.next_check.is_finite()
-        {
-            connection.next_check = tx.clock();
-            self.poll_activity(tx.clock(), tx);
-        }
-    }
-
     fn end_connection(&mut self, removal: Removal, tx: &mut Tx) {
         let Screen::Connected(connection) = &self.activity.screen else {
             return;
@@ -289,13 +263,18 @@ impl BoxApp {
         let revoke = (removal == Removal::Disconnect).then(|| connection.grant.clone());
         self.activity.attempt = Arc::new(());
         tx.cancel_wake(TIMER);
+        tx.cancel_wake(schedule::CHANGE_TIMER);
         self.activity.pending_removal = Some(removal);
         if revoke.is_some() {
             self.activity.begin_grant_request();
         }
         self.restore_connection(tx);
         if let Some(grant) = revoke
-            && !self.background(move || grant.revoke(), Self::revocation_finished)
+            && !Self::background(
+                self.handle.clone(),
+                move || grant.revoke(),
+                Self::revocation_finished,
+            )
         {
             self.revocation_finished(false, tx);
         }
@@ -326,20 +305,6 @@ impl BoxApp {
         self.end_connection(Removal::Disconnect, tx);
     }
 
-    fn activity_checked(&mut self, read: check::Read, tx: &mut Tx) {
-        let Screen::Connected(connection) = &mut self.activity.screen else {
-            return;
-        };
-        match read {
-            check::Read::Unauthorized => return self.end_connection(Removal::Reconnect, tx),
-            check::Read::Complete(threads) => connection.this_mac.complete(tx.unix_ms(), threads),
-            check::Read::Failed(failure) => connection.this_mac.fail(failure),
-        }
-        connection.next_check = tx.clock() + 30.;
-        tx.wake_at_key(TIMER, connection.next_check.min(connection.expires));
-        tx.instant();
-    }
-
     fn show_activity(&mut self, screen: Screen, tx: &mut Tx) {
         self.activity.screen = screen;
         if self.page == Page::Activity
@@ -357,7 +322,8 @@ impl BoxApp {
     ) -> bool {
         let attempt = Arc::downgrade(&self.activity.attempt);
         let guard = attempt.clone();
-        self.background(
+        Self::background(
+            self.handle.clone(),
             move || work(attempt),
             move |app, result, tx| {
                 if guard.strong_count() > 0 {
@@ -368,11 +334,11 @@ impl BoxApp {
     }
 
     fn background<T: Send + 'static>(
-        &self,
+        handle: Option<AppHandle<Self>>,
         work: impl FnOnce() -> T + Send + 'static,
         finish: impl FnOnce(&mut Self, T, &mut Tx) + Send + 'static,
     ) -> bool {
-        let Some(handle) = self.handle.clone() else {
+        let Some(handle) = handle else {
             return false;
         };
         thread::Builder::new()
@@ -480,24 +446,6 @@ impl BoxApp {
             self.stop_approval(Some("Approval timed out. Try again."), tx);
             return true;
         }
-        if let Screen::Connected(connection) = &mut self.activity.screen {
-            if now >= connection.expires || oauth::now() >= connection.grant.expires {
-                self.end_connection(Removal::Reconnect, tx);
-                return true;
-            }
-            if now >= connection.next_check {
-                connection.next_check = f64::INFINITY;
-                tx.wake_at_key(TIMER, connection.expires);
-                let grant = connection.grant.clone();
-                let name = self.activity.name();
-                if !self.activity_task(
-                    move |attempt| check::this_mac(name, &grant, &attempt),
-                    Self::activity_checked,
-                ) {
-                    self.activity_checked(check::Read::Failed(Failure::Unavailable), tx);
-                }
-            }
-        }
-        false
+        self.check_activity(now, false, tx)
     }
 }
