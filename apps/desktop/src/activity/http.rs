@@ -25,51 +25,68 @@ pub(super) fn body(response: Response) -> Option<Value> {
     decode(&response.read_to_end_limited(64 * 1024).ok()?)
 }
 
-pub enum Status {
-    Online,
+pub enum Reply {
+    Data(Value),
     Unauthorized,
-    Offline,
+    Failed,
 }
 
-pub fn discover(name: &str, grant: &super::oauth::Grant) -> Status {
+pub fn call(
+    name: &str,
+    grant: &super::oauth::Grant,
+    id: u64,
+    tool: &str,
+    arguments: Value,
+) -> Reply {
     const VERSION: &str = "2026-07-28";
     let request = json!({
-        "jsonrpc":"2.0", "id":1, "method":"server/discover",
-        "params":{"_meta":{
+        "jsonrpc":"2.0", "id":id, "method":"tools/call",
+        "params":{"name":tool, "arguments":arguments, "_meta":{
             "io.modelcontextprotocol/protocolVersion":VERSION,
             "io.modelcontextprotocol/clientCapabilities":{},
             "io.modelcontextprotocol/clientInfo":{"name":name, "version":env!("CARGO_PKG_VERSION")}
         }}
     });
     let Ok(data) = to_vec(&request) else {
-        return Status::Offline;
+        return Reply::Failed;
     };
     let request = Request::post(grant.server.address())
         .header("Content-Type", "application/json")
         .header("Accept", "application/json, text/event-stream")
-        .header("MCP-Method", "server/discover")
+        .header("MCP-Method", "tools/call")
+        .header("MCP-Name", tool)
         .header("MCP-Protocol-Version", VERSION)
         .header("Authorization", format!("Bearer {}", grant.token))
         .body(data);
     let Some(response) = send(request) else {
-        return Status::Offline;
+        return Reply::Failed;
     };
     if response.status() == 401
         || response
             .header("www-authenticate")
             .is_some_and(|s| s.contains("error=\"invalid_token\""))
     {
-        return Status::Unauthorized;
+        return Reply::Unauthorized;
     }
-    if response.status() == 200
-        && let Some(data) = body(response)
-        && data["jsonrpc"].as_str() == Some("2.0")
-        && data["id"].as_u64() == Some(1)
-        && data["result"]["supportedVersions"].as_array().is_some()
+    if response.status() != 200 {
+        return Reply::Failed;
+    }
+    let Some(mut data) = response
+        .read_to_end_limited(4 << 20)
+        .ok()
+        .and_then(|bytes| decode(&bytes))
+    else {
+        return Reply::Failed;
+    };
+    let answered = data["jsonrpc"].as_str() == Some("2.0")
+        && data["id"].as_u64() == Some(id)
+        && data["result"]["isError"].as_bool() != Some(true);
+    match data
+        .get_mut("result")
+        .and_then(|result| result.remove("structuredContent"))
     {
-        Status::Online
-    } else {
-        Status::Offline
+        Some(content) if answered && content.is_object() => Reply::Data(content),
+        _ => Reply::Failed,
     }
 }
 

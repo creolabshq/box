@@ -30,6 +30,19 @@ Open **Manage connection** to see the server and expiry date or to
 grants in the local Keychain. If Box cannot confirm revocation, revoke that
 edition’s entry in T3 Code under **Settings → Sharing & access**.
 
+## See this Mac’s main threads
+
+After you connect, **Agent activity** shows the main threads of all
+projects on this Mac on one board. **Awaiting response** comes first. Each
+card shows the title, project, machine, any wait reason and the main
+thread’s last activity. Box hides inactive main threads after 7 days and
+does not show subagents.
+
+Box checks every 30 seconds. Select **Refresh** to check now. The time of
+the last complete check shows beside **This Mac**. If a check fails, Box
+marks the earlier result **Last known** and leaves it out of the counts.
+Box only lists machines, projects and threads. It does not read messages.
+
 ## Check for updates
 
 Box checks GitHub Releases in the background. To check now, choose

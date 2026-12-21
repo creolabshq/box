@@ -1,8 +1,10 @@
+mod check;
 mod http;
 mod oauth;
 mod store;
 
 use crate::{BoxApp, Page};
+use box_core::activity::{Failure, Machine};
 use rune::{Chord, ChordKey, ChordMod, KeyEvent, Tx, WakeKey, prefs::Prefs};
 use rune_http::{Scheme, Url};
 use std::{
@@ -66,7 +68,7 @@ pub enum Screen {
 pub struct Connection {
     pub grant: oauth::Grant,
     pub manage: bool,
-    pub offline: bool,
+    pub this_mac: Machine,
     expires: f64,
     next_check: f64,
 }
@@ -165,7 +167,7 @@ impl Activity {
             Screen::Busy => "activity",
             Screen::Locked | Screen::CleanupFailed => "retry",
             Screen::Connected(connection) if connection.manage => "disconnect",
-            Screen::Connected(_) => "manage",
+            Screen::Connected(_) => "refresh",
         }
     }
 
@@ -248,7 +250,7 @@ impl BoxApp {
                     Screen::Connected(Connection {
                         grant,
                         manage: false,
-                        offline: false,
+                        this_mac: Machine::default(),
                         expires,
                         next_check: tx.clock(),
                     }),
@@ -262,7 +264,21 @@ impl BoxApp {
     pub fn manage_connection(&mut self, tx: &mut Tx) {
         if let Screen::Connected(connection) = &mut self.activity.screen {
             connection.manage = !connection.manage;
-            tx.focus(self.activity.focus(), tx.focus_visible());
+            let focus = if connection.manage {
+                "disconnect"
+            } else {
+                "manage"
+            };
+            tx.focus(focus, tx.focus_visible());
+        }
+    }
+
+    pub fn refresh(&mut self, tx: &mut Tx) {
+        if let Screen::Connected(connection) = &mut self.activity.screen
+            && connection.next_check.is_finite()
+        {
+            connection.next_check = tx.clock();
+            self.poll_activity(tx.clock(), tx);
         }
     }
 
@@ -310,14 +326,15 @@ impl BoxApp {
         self.end_connection(Removal::Disconnect, tx);
     }
 
-    fn connection_checked(&mut self, status: http::Status, tx: &mut Tx) {
+    fn activity_checked(&mut self, read: check::Read, tx: &mut Tx) {
         let Screen::Connected(connection) = &mut self.activity.screen else {
             return;
         };
-        if matches!(status, http::Status::Unauthorized) {
-            return self.end_connection(Removal::Reconnect, tx);
+        match read {
+            check::Read::Unauthorized => return self.end_connection(Removal::Reconnect, tx),
+            check::Read::Complete(threads) => connection.this_mac.complete(tx.unix_ms(), threads),
+            check::Read::Failed(failure) => connection.this_mac.fail(failure),
         }
-        connection.offline = matches!(status, http::Status::Offline);
         connection.next_check = tx.clock() + 30.;
         tx.wake_at_key(TIMER, connection.next_check.min(connection.expires));
         tx.instant();
@@ -474,16 +491,10 @@ impl BoxApp {
                 let grant = connection.grant.clone();
                 let name = self.activity.name();
                 if !self.activity_task(
-                    move |attempt| {
-                        if attempt.strong_count() > 0 && oauth::now() < grant.expires {
-                            http::discover(name, &grant)
-                        } else {
-                            http::Status::Unauthorized
-                        }
-                    },
-                    Self::connection_checked,
+                    move |attempt| check::this_mac(name, &grant, &attempt),
+                    Self::activity_checked,
                 ) {
-                    self.connection_checked(http::Status::Offline, tx);
+                    self.activity_checked(check::Read::Failed(Failure::Unavailable), tx);
                 }
             }
         }
