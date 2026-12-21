@@ -62,6 +62,7 @@ pub fn page(activity: &Activity, k: &Kit, cx: &Cx<BoxApp>) -> El {
             )
             .child(action.description_static(description))
     };
+    let retry = || action(k, "retry", "Retry", true).on_press(BoxApp::retry_connection);
     let address = |server: &Server| {
         text(server.address())
             .w_full()
@@ -143,11 +144,16 @@ pub fn page(activity: &Activity, k: &Kit, cx: &Cx<BoxApp>) -> El {
         Screen::CleanupFailed => body
             .child(heading("Couldn’t finish removing access"))
             .child(alert(k, "Unlock Keychain and make sure Box can update its files in Application Support. Retry before quitting or saved access and activity may return.").key("cleanup-warning"))
-            .child(action(k, "retry", "Retry", true).on_press(BoxApp::retry_connection)),
+            .child(retry()),
+        Screen::Locked if activity.removal_pending() => body.child(prompt(
+            &icons::LOCK, "Finish removing access",
+            "Choose Retry to remove the saved T3 Code token from Keychain on this Mac. Allow access if macOS asks.",
+            retry(),
+        )),
         Screen::Locked => body.child(prompt(
             &icons::LOCK, "Keychain access needed",
-            "Choose Retry to access your saved T3 Code connection. If macOS asks, choose Always Allow to reconnect automatically next time.",
-            action(k, "retry", "Retry", true).on_press(BoxApp::retry_connection),
+            "Choose Retry to check Keychain for a saved T3 Code connection. If macOS asks, choose Always Allow so Box can check at launch.",
+            retry(),
         )),
         Screen::Connected(connection) => body
             .child(heading("Manage connection"))

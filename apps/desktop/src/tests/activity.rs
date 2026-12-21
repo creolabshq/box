@@ -506,6 +506,7 @@ fn relaunch_waits_for_explicit_keychain_approval_only_when_needed() {
 
     vault.needs_approval.store(true, Ordering::SeqCst);
     let mut app = desktop(DEV, &vault);
+    assert!(app.find_by_role("text", "Keychain access needed").is_ok());
     assert!(app.find("retry").is_some());
     assert!(t3.listener.accept().is_err());
     press(&mut app, Key::Enter);
@@ -783,6 +784,9 @@ fn a_disconnect_interrupted_by_keychain_lock_cannot_restore_the_grant_on_relaunc
     drop(revoke);
     let state = std::fs::read_to_string(&path).unwrap();
     assert!(!state.contains("dev-grant") && !state.contains(&t3.origin));
+    let app = desktop_with_prefs(DEV, &vault, Prefs::at(&path));
+    assert!(app.find_by_role("text", "Finish removing access").is_ok());
+    drop(app);
     vault.locked.store(false, Ordering::SeqCst);
     let app = desktop_with_prefs(DEV, &vault, Prefs::at(&path));
     assert!(app.find("t3").is_some());

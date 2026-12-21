@@ -102,6 +102,9 @@ and token. Choose **Reconnect** to approve access again. You can paste a
 different address first. **Disconnect** also removes the address, even
 offline. Box can detect a revocation only when it reaches T3 Code.
 
+If you see **Finish removing access**, choose **Retry** to let Box remove
+the saved token from Keychain on this Mac. Activity checks stay paused.
+
 If Box warns that cleanup failed, removed activity may return after you
 quit. Unlock Keychain or restore write access to Application Support as
 the warning directs. Choose **Retry** or **Refresh** before quitting.

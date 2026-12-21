@@ -196,6 +196,10 @@ impl Activity {
         self.store.name
     }
 
+    pub fn removal_pending(&self) -> bool {
+        self.pending_removal.is_some()
+    }
+
     pub fn set_view(&mut self, view: View, tx: &mut Tx) {
         if self.view != view || self.view_unsaved {
             self.view = view;
