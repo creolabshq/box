@@ -83,7 +83,7 @@ fn voice_over(app: &mut App, label: &str) {
     app.frame(0.);
 }
 
-fn launches(app: &mut App, mac: &Mac, count: usize) -> Vec<String> {
+pub(super) fn launches(app: &mut App, mac: &Mac, count: usize) -> Vec<String> {
     wait(app, |_| {
         let launched = mac.launched();
         (launched.len() == count).then_some(launched)

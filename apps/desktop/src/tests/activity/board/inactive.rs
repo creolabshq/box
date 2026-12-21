@@ -68,13 +68,21 @@ fn the_header_filters_all_projects_by_keyboard_without_another_check() {
     assert_eq!(lanes(&app).len(), 1);
 
     app.set_system_dark(true);
+    click(&mut app, "list");
+    assert_view(&app, "List");
+    assert_eq!(cards(&app), [ask.as_str()]);
+    press(&mut app, Key::Tab);
+    press(&mut app, Key::Tab);
     press(&mut app, Key::Enter);
     press(&mut app, Key::Right);
     press(&mut app, Key::Right);
     assert_eq!(focused(&app), "Always show");
     press(&mut app, Key::Tab);
     press(&mut app, Key::Enter);
-    assert_eq!(cards(&app), [ask, failed, completed]);
+    let all = [ask, failed, completed];
+    assert_eq!(cards(&app), all);
+    click(&mut app, "kanban");
+    assert_eq!(cards(&app), all);
     assert_eq!(lanes(&app)[2].0, "Completed, 1 current");
     assert!(t3.listener.accept().is_err());
 }
@@ -94,7 +102,7 @@ fn last_known_cards_use_the_new_day_limit_and_their_own_clock() {
     let nap = |id, request| {
         with(
             thread(id, "almanac", "Print the atlas", "completed", NOW - 3 * DAY),
-            json!({"snoozed":true, "snoozedUntil":iso(NOW + 1000), "waitingForInput":request}),
+            json!({"snoozed":true, "snoozedUntil":iso(NOW + 2000), "waitingForInput":request}),
         )
     };
     t3.check(
@@ -128,6 +136,8 @@ fn last_known_cards_use_the_new_day_limit_and_their_own_clock() {
     press(&mut app, Key::Tab);
     assert!(app.find_by_role("textbox", "Days").unwrap().focused);
     enter_days(&mut app, "1");
+    click(&mut app, "list");
+    press(&mut app, Key::Down);
     app.frame(0.999);
     let stale = |label| format!("Last known {}. {label}", when(NOW));
     assert_eq!(
@@ -139,7 +149,11 @@ fn last_known_cards_use_the_new_day_limit_and_their_own_clock() {
             Some(updated)
         ))]
     );
+    assert_eq!(focused(&app), cards(&app)[0]);
     app.frame(0.001);
+    assert!(cards(&app).is_empty());
+    assert_eq!(focused(&app), "List");
+    app.frame(1.);
     assert_eq!(
         cards(&app),
         [stale(card(
@@ -149,6 +163,7 @@ fn last_known_cards_use_the_new_day_limit_and_their_own_clock() {
             Some(NOW - 3 * DAY)
         ))]
     );
+    click(&mut app, "kanban");
     assert_eq!(lanes(&app)[0].0, "Awaiting response, 0 current");
     assert!(t3.listener.accept().is_err());
 }

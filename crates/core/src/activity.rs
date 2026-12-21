@@ -185,11 +185,19 @@ pub enum State {
 
 #[derive(Default)]
 pub struct Machine {
+    pub name: String,
     result: Option<(i64, Vec<MainThread>)>,
     failure: Option<Failure>,
 }
 
 impl Machine {
+    pub fn new(name: &str) -> Self {
+        Self {
+            name: name.into(),
+            ..Self::default()
+        }
+    }
+
     pub fn complete(&mut self, at: i64, threads: impl IntoIterator<Item = MainThread>) {
         let mut kept: HashMap<(String, String), MainThread> = HashMap::new();
         for thread in threads {
@@ -227,6 +235,7 @@ impl Machine {
 #[derive(Clone, Copy)]
 pub struct Card<'a> {
     pub thread: &'a MainThread,
+    pub machine_name: &'a str,
     pub last_known: Option<i64>,
 }
 
@@ -234,6 +243,16 @@ pub struct Column<'a> {
     pub status: Status,
     pub current: usize,
     pub cards: Vec<Card<'a>>,
+}
+
+pub fn list<'a>(columns: &'a [Column<'a>]) -> impl Iterator<Item = &'a Card<'a>> {
+    let current = columns
+        .iter()
+        .flat_map(|column| &column.cards[..column.current]);
+    let last_known = columns
+        .iter()
+        .flat_map(|column| &column.cards[column.current..]);
+    current.chain(last_known)
 }
 
 pub fn board<'a>(
@@ -252,7 +271,11 @@ pub fn board<'a>(
                 .threads()
                 .iter()
                 .filter(move |thread| thread.visible(now, inactive))
-                .map(move |thread| Card { thread, last_known })
+                .map(move |thread| Card {
+                    thread,
+                    machine_name: &machine.name,
+                    last_known,
+                })
         })
         .collect();
     cards.sort_by_key(|card| {

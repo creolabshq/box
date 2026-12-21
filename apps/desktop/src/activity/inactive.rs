@@ -1,4 +1,4 @@
-use super::BoxApp;
+use super::{BoxApp, Screen};
 use box_core::activity::{DEFAULT_DAYS, Inactive};
 use rune::{TextEdit, Tx, prefs::Prefs};
 use std::num::NonZeroU64;
@@ -82,6 +82,9 @@ impl BoxApp {
         let prefs = &mut self.activity.prefs;
         setting.unsaved = prefs.set(KEY, value).is_err() || !prefs.is_persistent();
         setting.filter = filter;
+        if let Screen::Connected(connection) = &mut self.activity.screen {
+            connection.update(self.activity.view, filter, tx, |_| {});
+        }
         self.close_inactive(tx);
         tx.focus("inactive", tx.focus_visible());
         tx.instant();
