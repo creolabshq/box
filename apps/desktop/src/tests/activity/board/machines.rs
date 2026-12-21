@@ -376,6 +376,23 @@ fn an_unusable_link_list_keeps_this_mac_checking_without_forgetting_cedar() {
     });
     assert_eq!(cards(&app)[0], last);
     assert_eq!(lanes(&app)[0].0, "Awaiting response, 0 current");
+
+    click(&mut app, "refresh");
+    t3.call(&mut app, TOKEN, "t3_environment_links")
+        .reply(json!({
+            "environmentId": MAC,
+            "links": [{"environmentId": "fern"}, cedar("expired", NOW + DAY)]
+        }));
+    let mac = t3.call(&mut app, TOKEN, "t3_project_list");
+    assert!(mac.arguments.get("environmentId").is_none());
+    assert!(
+        app.find_by_role("text", "Linked machines unavailable")
+            .is_ok()
+    );
+    assert!(app.find_by_role("text", "Link expired").is_ok());
+    assert_eq!(cards(&app).len(), 1);
+    assert!(cards(&app)[0].contains("This Mac"));
+    complete(&t3, &mut app, mac, json!([]));
 }
 
 #[test]
@@ -402,11 +419,13 @@ fn a_reconnected_machine_waits_for_its_interrupted_request_to_finish() {
         app.find_by_role("group", "In progress, 1 current").ok()
     });
     assert!(t3.listener.accept().is_err());
-    finish_interrupted_read(&mut app, held, json!([]));
-    app.frame(30.);
-    let (mac, remote) = both(&t3, &mut app);
+    held.reply(json!({"threads":[], "nextCursor":null}));
+    let remote = t3.call(&mut app, TOKEN, "t3_project_list");
+    assert_eq!(
+        remote.arguments,
+        json!({"cursor":0, "limit":50, "environmentId":CEDAR})
+    );
     assert!(cards(&app)[0].starts_with("Last known"));
-    complete(&t3, &mut app, mac, json!([]));
     complete(&t3, &mut app, remote, json!([proof(true)]));
     wait(&mut app, |app| {
         app.find_by_role("group", "Awaiting response, 1 current")
@@ -438,14 +457,40 @@ fn replacing_the_grant_does_not_start_a_second_read_on_the_same_machine() {
             .ok()
     });
     assert!(t3.listener.accept().is_err());
-    finish_interrupted_read(&mut app, held, json!([proof(true)]));
-    app.frame(30.);
-    let (mac, remote) = both(&t3, &mut app);
+    held.reply(json!({"threads":[proof(true)], "nextCursor":null}));
+    let remote = t3.call(&mut app, TOKEN, "t3_project_list");
+    assert_eq!(remote.arguments["environmentId"].as_str(), Some(CEDAR));
     assert!(cards(&app).is_empty());
-    complete(&t3, &mut app, mac, json!([]));
     complete(&t3, &mut app, remote, json!([proof(false)]));
     wait(&mut app, |app| {
         app.find_by_role("group", "Completed, 1 current").ok()
+    });
+}
+
+#[test]
+fn a_first_timeout_stays_incomplete_until_the_next_read_starts() {
+    let t3 = T3::new();
+    let mut app = connect(&t3, Prefs::memory());
+    let (mac, remote) = both(&t3, &mut app);
+    complete(&t3, &mut app, mac, json!([trail("running")]));
+    let held = threads(&t3, &mut app, remote);
+    wait(&mut app, |app| (cards(app).len() == 1).then_some(()));
+    app.frame(45.);
+    assert!(app.find_by_role("text", "Incomplete").is_ok());
+    discover(&t3, &mut app, cedar("reachable", NOW + DAY));
+    let mac = t3.call(&mut app, TOKEN, "t3_project_list");
+    assert!(mac.arguments.get("environmentId").is_none());
+    complete(&t3, &mut app, mac, json!([]));
+    wait(&mut app, |app| cards(app).is_empty().then_some(()));
+    assert!(app.find_by_role("text", "Incomplete").is_ok());
+    assert!(app.find_by_role("text", "Loading").is_err());
+    held.reply(json!({"threads":[proof(true)], "nextCursor":null}));
+    let retry = t3.call(&mut app, TOKEN, "t3_project_list");
+    assert_eq!(retry.arguments["environmentId"].as_str(), Some(CEDAR));
+    assert!(app.find_by_role("text", "Loading").is_ok());
+    complete(&t3, &mut app, retry, json!([]));
+    wait(&mut app, |app| {
+        app.find_by_role("text", "No matching activity").ok()
     });
 }
 

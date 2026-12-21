@@ -235,10 +235,14 @@ impl Machine {
         self.link = link;
         if matches!(link, Link::Unreachable(_)) {
             self.fail(Failure::Unavailable);
-        } else if self.result.is_none() {
-            self.failure = None;
         }
         self.expire(now);
+    }
+
+    pub fn start_check(&mut self) {
+        if self.result.is_none() {
+            self.failure = None;
+        }
     }
 
     pub fn expire(&mut self, now: i64) {

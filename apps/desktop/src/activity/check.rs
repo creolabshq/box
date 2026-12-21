@@ -34,7 +34,12 @@ impl Target {
 
 pub struct Discovery {
     pub local: Target,
-    pub links: Option<Vec<Target>>,
+    pub links: Links,
+}
+
+pub enum Links {
+    Complete(Vec<Target>),
+    Incomplete { expired: HashSet<String> },
 }
 
 pub fn discover(name: &str, grant: &Grant, attempt: &Weak<()>) -> Result<Discovery, Error> {
@@ -62,28 +67,41 @@ fn machine_id(row: &Value) -> Option<&str> {
         .filter(|s| !s.trim().is_empty())
 }
 
-fn links(data: &Value, local: &str) -> Option<Vec<Target>> {
-    let mut targets = Vec::new();
+fn links(data: &Value, local: &str) -> Links {
+    let mut expired = HashSet::new();
+    let Some(rows) = data["links"].as_array() else {
+        return Links::Incomplete { expired };
+    };
     let mut seen = HashSet::from([local]);
-    for row in data["links"].as_array()? {
-        let id = machine_id(row)?;
-        if !seen.insert(id) {
-            return None;
-        }
-        let label = row["label"].as_str()?.to_owned();
-        let link = match row["status"].as_str()? {
-            "reachable" => Link::Reachable(time(&row["expiresAt"])?),
-            "unreachable" => Link::Unreachable(time(&row["expiresAt"])?),
-            "expired" => Link::Expired,
-            _ => return None,
-        };
-        targets.push(Target {
-            id: id.to_owned(),
-            label,
-            link,
-        });
+    let targets: Vec<_> = rows
+        .iter()
+        .filter_map(|row| {
+            let id = machine_id(row)?;
+            if !seen.insert(id) {
+                expired.remove(id);
+                return None;
+            }
+            let link = match row["status"].as_str()? {
+                "reachable" => Link::Reachable(time(&row["expiresAt"])?),
+                "unreachable" => Link::Unreachable(time(&row["expiresAt"])?),
+                "expired" => {
+                    expired.insert(id.to_owned());
+                    Link::Expired
+                }
+                _ => return None,
+            };
+            Some(Target {
+                id: id.to_owned(),
+                label: row["label"].as_str()?.to_owned(),
+                link,
+            })
+        })
+        .collect();
+    if targets.len() == rows.len() {
+        Links::Complete(targets)
+    } else {
+        Links::Incomplete { expired }
     }
-    Some(targets)
 }
 
 pub fn read(

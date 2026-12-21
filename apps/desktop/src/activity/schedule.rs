@@ -1,6 +1,6 @@
 use super::{
     BoxApp, Removal, Screen, TIMER, View,
-    check::{self, Discovery, Error, Target},
+    check::{self, Discovery, Error, Links, Target},
     entry_key,
     oauth::{self, Grant},
 };
@@ -10,22 +10,23 @@ use box_core::activity::{
 use rune::{AppHandle, Tx, WakeKey};
 use std::{
     collections::{HashMap, HashSet},
-    sync::Arc,
+    sync::{Arc, Weak},
 };
 
 pub(super) const CHANGE_TIMER: WakeKey = WakeKey::new(5);
 const CHECK_INTERVAL: f64 = 30.;
 const READ_TIMEOUT: f64 = 45.;
 
-struct Reading {
-    deadline: f64,
-    active: Arc<()>,
+enum Read {
+    Idle,
+    Queued,
+    Running { deadline: f64, active: Arc<()> },
 }
 
 struct Source {
     id: String,
     machine: Machine,
-    reading: Option<Reading>,
+    read: Read,
 }
 
 impl Source {
@@ -33,7 +34,7 @@ impl Source {
         Self {
             id: target.id,
             machine: Machine::new(target.label),
-            reading: None,
+            read: Read::Idle,
         }
     }
 
@@ -46,16 +47,17 @@ impl Source {
         workers: &mut HashSet<String>,
     ) {
         let link = self.machine.link();
-        if !link.reachable() || !workers.insert(self.id.clone()) {
+        if !link.reachable() || matches!(self.read, Read::Running { .. }) {
+            return;
+        }
+        if !workers.insert(self.id.clone()) {
+            self.read = Read::Queued;
             return;
         }
         let id = self.id.clone();
         let grant = grant.clone();
-        let read = Reading {
-            deadline,
-            active: Arc::new(()),
-        };
-        let attempt = Arc::downgrade(&read.active);
+        let active = Arc::new(());
+        let attempt = Arc::downgrade(&active);
         if BoxApp::background(
             handle,
             move || {
@@ -64,26 +66,30 @@ impl Source {
             },
             |app, (id, attempt, result), tx| {
                 app.activity.workers.remove(&id);
-                if let Some(active) = attempt.upgrade() {
-                    app.activity_checked(&active, result, tx);
-                }
+                app.activity_checked(&id, attempt, result, tx);
             },
         ) {
-            self.reading = Some(read);
+            self.read = Read::Running { deadline, active };
+            self.machine.start_check();
         } else {
             workers.remove(&self.id);
             self.fail(Failure::Unavailable);
         }
     }
 
+    fn deadline(&self) -> Option<f64> {
+        match self.read {
+            Read::Running { deadline, .. } => Some(deadline),
+            _ => None,
+        }
+    }
+
     fn timed_out(&self, now: f64) -> bool {
-        self.reading
-            .as_ref()
-            .is_some_and(|read| now >= read.deadline)
+        self.deadline().is_some_and(|at| now >= at)
     }
 
     fn fail(&mut self, failure: Failure) {
-        self.reading = None;
+        self.read = Read::Idle;
         self.machine.fail(failure);
     }
 }
@@ -154,7 +160,7 @@ impl Connection {
         let deadline = self
             .sources
             .iter()
-            .filter_map(|s| s.reading.as_ref().map(|r| r.deadline))
+            .filter_map(Source::deadline)
             .fold(self.next_check.min(self.expires), f64::min);
         tx.wake_at_key(TIMER, deadline);
     }
@@ -233,7 +239,7 @@ impl Connection {
             for source in &mut connection.sources {
                 source.machine.expire(wall);
                 if !source.machine.link().reachable() {
-                    source.reading = None;
+                    source.read = Read::Idle;
                 } else if source.timed_out(now) {
                     source.fail(Failure::Incomplete);
                 }
@@ -254,9 +260,17 @@ impl Connection {
             self.sources[0] = Source::new(discovery.local);
         }
         self.sources[0].machine.set_link(Link::Local, now);
-        self.links_unavailable = discovery.links.is_none();
-        let Some(links) = discovery.links else {
-            return;
+        self.links_unavailable = matches!(discovery.links, Links::Incomplete { .. });
+        let links = match discovery.links {
+            Links::Complete(links) => links,
+            Links::Incomplete { expired } => {
+                for source in &mut self.sources[1..] {
+                    if expired.contains(&source.id) {
+                        source.machine.set_link(Link::Expired, now);
+                    }
+                }
+                return;
+            }
         };
         let mut previous: HashMap<_, _> = self
             .sources
@@ -274,7 +288,7 @@ impl Connection {
             };
             source.machine.set_link(link, now);
             if !source.machine.link().reachable() {
-                source.reading = None;
+                source.read = Read::Idle;
             }
             self.sources.push(source);
         }
@@ -356,25 +370,39 @@ impl BoxApp {
 
     fn activity_checked(
         &mut self,
-        active: &Arc<()>,
+        id: &str,
+        attempt: Weak<()>,
         result: Result<Vec<MainThread>, Error>,
         tx: &mut Tx,
     ) {
+        let name = self.activity.name();
         let Screen::Connected(connection) = &mut self.activity.screen else {
             return;
         };
         let view = self.activity.view;
         let inactive = self.activity.inactive.filter;
         connection.advance(tx.clock(), view, inactive, tx);
-        let Some(index) = connection.sources.iter().position(|s| {
-            s.reading
-                .as_ref()
-                .is_some_and(|read| Arc::ptr_eq(&read.active, active))
-        }) else {
+        let Some(index) = connection.sources.iter().position(|s| s.id == id) else {
             return;
         };
         if connection.expired(tx.clock()) {
             return self.end_connection(Removal::Reconnect, tx);
+        }
+        match &connection.sources[index].read {
+            Read::Queued => {
+                let deadline = tx.clock() + READ_TIMEOUT;
+                return connection.publish(view, inactive, tx, |connection| {
+                    connection.sources[index].check(
+                        self.handle.clone(),
+                        name,
+                        &connection.grant,
+                        deadline,
+                        &mut self.activity.workers,
+                    );
+                });
+            }
+            Read::Running { active, .. } if attempt.ptr_eq(&Arc::downgrade(active)) => {}
+            _ => return,
         }
         let now = tx.unix_ms();
         match result {
@@ -390,7 +418,7 @@ impl BoxApp {
             }),
             Ok(threads) => connection.publish(view, inactive, tx, |connection| {
                 let source = &mut connection.sources[index];
-                source.reading = None;
+                source.read = Read::Idle;
                 source.machine.complete(now, threads);
             }),
         }
