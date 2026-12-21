@@ -30,12 +30,12 @@ Open **Manage connection** to see the server and expiry date or to
 grants in the local Keychain. If Box cannot confirm revocation, revoke that
 edition’s entry in T3 Code under **Settings → Sharing & access**.
 
-## See this Mac’s main threads
+## See main threads across machines
 
 After you connect, **Agent activity** shows the main threads of all
-projects on this Mac. Choose **Kanban** to group them by status or
-**List** to see them in rows. Box starts in Kanban. Box and Box Dev each
-remember your last choice.
+projects on this Mac and the machines linked directly to it in T3 Code.
+Choose **Kanban** to group them by status or **List** to see them in rows.
+Box starts in Kanban. Box and Box Dev each remember your last choice.
 
 With the view switch in focus, use Left and Right to change views. Press
 Down or Return to reach the last thread you focused in this session, or
@@ -56,10 +56,14 @@ is 7 days. Each day is 24 hours from the main thread’s last activity, even
 offline. Threads with an **Unknown** time stay visible under this limit.
 Select **Done** to save your choice. Box and Box Dev remember it separately.
 
-Box checks every 30 seconds. Select **Refresh** to check now. The time of
-the last complete check shows below **This Mac**. If a check fails, Box
-marks the earlier result **Last known** and leaves it out of the counts.
-These entries appear at the end of their column or at the end of List.
+Box checks every 30 seconds, even with the window closed. Select **Refresh**
+to check now. Each machine shows the date and time of its last complete
+check. If a check fails or 60 seconds pass without a complete check, Box
+moves that machine’s entries to **Last known** and excludes them from the
+counts. These entries appear at the end of their column or at the end of
+List. If Box can identify this Mac but cannot read the list of linked
+machines, it keeps checking this Mac and marks earlier remote results
+**Last known**. If a link expires or is removed, Box clears that machine’s activity.
 Box only lists machines, projects and threads. It does not read messages.
 
 Click a card or row, press Return or use VoiceOver to open that main

@@ -3,17 +3,17 @@ mod http;
 mod inactive;
 mod launch;
 mod oauth;
+mod schedule;
 mod store;
 
 use crate::{BoxApp, Page};
-use box_core::activity::{
-    Card, Failure, Inactive, Machine, MainThread, Status, board, list, next_change,
-};
+use box_core::activity::MainThread;
 use inactive::InactiveThreads;
 pub use launch::Launcher;
 use rune::{AppHandle, Chord, ChordKey, ChordMod, KeyEvent, LiveRegion, Tx, WakeKey, prefs::Prefs};
 use rune_base64::URL_SAFE_NO_PAD;
 use rune_http::{Scheme, Url};
+pub use schedule::Connection;
 use std::{
     collections::HashSet,
     net::IpAddr,
@@ -24,7 +24,6 @@ pub use store::Credentials;
 use store::{Access, Removal, Store};
 
 const TIMER: WakeKey = WakeKey::new(4);
-const VISIBILITY: WakeKey = WakeKey::new(5);
 const VIEW: &str = "activityView";
 const KEEP_SERVER: &str = "keepServerOnPendingRemoval";
 const REVOCATION_WARNING: &str = "unconfirmedRevocation";
@@ -97,92 +96,10 @@ impl View {
     }
 }
 
-pub struct Connection {
-    pub grant: oauth::Grant,
-    pub manage: bool,
-    pub this_mac: Machine,
-    pub linked: Vec<Machine>,
-    pub remembered: Option<String>,
-    pub direct_link: bool,
-    pub rejected: Option<(String, String)>,
-    expires: f64,
-    next_check: f64,
-    changes_at: Option<i64>,
-}
-
 pub fn entry_key(thread: &MainThread) -> String {
     let machine = URL_SAFE_NO_PAD.encode(thread.machine.as_bytes());
     let id = URL_SAFE_NO_PAD.encode(thread.id.as_bytes());
     format!("thread-{machine}.{id}")
-}
-
-#[derive(PartialEq)]
-struct Entry {
-    key: String,
-    status: Status,
-    last_known: bool,
-}
-
-impl Connection {
-    pub fn machines(&self) -> impl Iterator<Item = &Machine> {
-        std::iter::once(&self.this_mac).chain(&self.linked)
-    }
-
-    fn order(&self, view: View, at: i64, inactive: Inactive) -> Vec<Entry> {
-        let columns = board(self.machines(), at, inactive);
-        let entry = |card: &Card| Entry {
-            key: entry_key(card.thread),
-            status: card.thread.status,
-            last_known: card.last_known.is_some(),
-        };
-        match view {
-            View::Kanban => columns
-                .iter()
-                .flat_map(|column| &column.cards)
-                .map(entry)
-                .collect(),
-            View::List => list(&columns).map(entry).collect(),
-        }
-    }
-
-    fn update(
-        &mut self,
-        view: View,
-        inactive: Inactive,
-        tx: &mut Tx,
-        change: impl FnOnce(&mut Self),
-    ) {
-        let now = tx.unix_ms();
-        let previous = tx.focus_within("main-threads").then(|| {
-            let at = self.changes_at.map_or(now, |at| now.min(at - 1));
-            self.order(view, at, inactive)
-        });
-        change(self);
-        self.changes_at = next_change(self.machines(), now, inactive);
-        if let Some(at) = self.changes_at {
-            tx.wake_at_unix_key(VISIBILITY, at);
-        } else {
-            tx.cancel_wake(VISIBILITY);
-        }
-        if let Some(order) = previous
-            && let Some(index) = order
-                .iter()
-                .position(|entry| Some(entry.key.as_str()) == tx.focused())
-        {
-            let current = self.order(view, now, inactive);
-            if current.get(..=index) == Some(&order[..=index]) {
-                return;
-            }
-            let present: HashSet<_> = current.into_iter().map(|entry| entry.key).collect();
-            let target = order[index..]
-                .iter()
-                .chain(order[..index].iter().rev())
-                .find(|entry| present.contains(&entry.key))
-                .map_or(view.key(), |entry| &entry.key);
-            tx.focus(target, tx.focus_visible());
-            tx.scroll_into_view(target);
-        }
-    }
 }
 
 pub struct Activity {
@@ -190,6 +107,7 @@ pub struct Activity {
     pub inactive: InactiveThreads,
     pub view: View,
     pub view_unsaved: bool,
+    pub workers: HashSet<String>,
     pub server: Option<Server>,
     pub error: Option<&'static str>,
     attempt: Arc<()>,
@@ -238,6 +156,7 @@ impl Activity {
                 _ => View::Kanban,
             },
             view_unsaved: false,
+            workers: HashSet::new(),
             server: None,
             error: None,
             attempt: Arc::new(()),
@@ -282,7 +201,7 @@ impl Activity {
         tx.instant();
     }
 
-    fn update_direct_link(&mut self, handler: Option<String>) -> bool {
+    fn update_direct_link(&mut self, handler: Option<String>) {
         let direct_link = handler.as_deref() == Some(launch::T3_CODE);
         if let Screen::Connected(connection) = &mut self.screen {
             connection.direct_link = direct_link;
@@ -290,7 +209,6 @@ impl Activity {
                 connection.rejected = None;
             }
         }
-        direct_link
     }
 
     fn save_revocation_warning(&mut self) {
@@ -402,22 +320,8 @@ impl BoxApp {
             }
             Ok(Access::Active(grant)) => {
                 self.activity.server = None;
-                let expires = tx.clock() + grant.expires.saturating_sub(oauth::now()) as f64;
-                self.show_activity(
-                    Screen::Connected(Box::new(Connection {
-                        grant,
-                        manage: false,
-                        this_mac: Machine::new("This Mac"),
-                        linked: Vec::new(),
-                        remembered: None,
-                        direct_link: false,
-                        rejected: None,
-                        expires,
-                        next_check: tx.clock(),
-                        changes_at: None,
-                    })),
-                    tx,
-                );
+                let connection = Connection::new(grant, tx.clock());
+                self.show_activity(Screen::Connected(Box::new(connection)), tx);
                 self.poll_activity(tx.clock(), tx);
             }
         }
@@ -435,15 +339,6 @@ impl BoxApp {
         }
     }
 
-    pub fn refresh(&mut self, tx: &mut Tx) {
-        if let Screen::Connected(connection) = &mut self.activity.screen
-            && connection.next_check.is_finite()
-        {
-            connection.next_check = tx.clock();
-            self.poll_activity(tx.clock(), tx);
-        }
-    }
-
     fn end_connection(&mut self, removal: Removal, tx: &mut Tx) {
         let Screen::Connected(connection) = &self.activity.screen else {
             return;
@@ -451,14 +346,18 @@ impl BoxApp {
         let revoke = (removal == Removal::Disconnect).then(|| connection.grant.clone());
         self.activity.attempt = Arc::new(());
         tx.cancel_wake(TIMER);
-        tx.cancel_wake(VISIBILITY);
+        tx.cancel_wake(schedule::CHANGE_TIMER);
         self.activity.pending_removal = Some(removal);
         if revoke.is_some() {
             self.activity.begin_grant_request();
         }
         self.restore_connection(tx);
         if let Some(grant) = revoke
-            && !self.background(move || grant.revoke(), Self::revocation_finished)
+            && !Self::background(
+                self.handle.clone(),
+                move || grant.revoke(),
+                Self::revocation_finished,
+            )
         {
             self.revocation_finished(false, tx);
         }
@@ -490,48 +389,41 @@ impl BoxApp {
     }
 
     pub fn open_thread(&mut self, machine: &str, id: &str, tx: &mut Tx) {
-        let Screen::Connected(connection) = &self.activity.screen else {
-            return;
-        };
-        let Some((name, thread)) = connection.machines().find_map(|source| {
-            let thread = source
-                .threads()
-                .iter()
-                .find(|thread| thread.machine == machine && thread.id == id)?;
-            Some((&source.name, thread))
-        }) else {
-            return;
-        };
-        let route = thread.route();
-        let rejection = (
-            (thread.machine.clone(), thread.id.clone()),
-            crate::view::rejection(name, thread),
-        );
-        let unstarted = connection.direct_link.then(|| rejection.clone());
+        let target = (machine.to_owned(), id.to_owned());
         let launcher = self.activity.launcher.clone();
-        let check = launcher.clone();
         if !self.activity_task(
-            move |_| check.handler(),
+            move |_| launcher.handler(),
             move |app, handler, tx| {
-                if app.activity.update_direct_link(handler) {
-                    app.launched((!launcher.open(&route)).then_some(rejection), tx);
-                }
-                tx.instant();
+                app.activity.update_direct_link(handler);
+                app.launch_thread(&target.0, &target.1, true, tx);
             },
         ) {
-            self.launched(unstarted, tx);
+            self.launch_thread(machine, id, false, tx);
         }
     }
 
-    fn launched(&mut self, rejection: Option<((String, String), String)>, tx: &mut Tx) {
+    fn launch_thread(&mut self, machine: &str, id: &str, verified: bool, tx: &mut Tx) {
         let Screen::Connected(connection) = &mut self.activity.screen else {
             return;
         };
-        connection.rejected = rejection.map(|(entry, message)| {
-            tx.announce(message, LiveRegion::Assertive);
-            entry
-        });
         tx.instant();
+        if connection.expired(tx.clock()) {
+            return self.end_connection(Removal::Reconnect, tx);
+        }
+        if !connection.direct_link {
+            return;
+        }
+        let Some((label, thread)) =
+            connection.thread(machine, id, tx.unix_ms(), self.activity.inactive.filter)
+        else {
+            return;
+        };
+        connection.rejected = if verified && self.activity.launcher.open(&thread.route()) {
+            None
+        } else {
+            tx.announce(crate::view::rejection(label, thread), LiveRegion::Assertive);
+            Some((machine.to_owned(), id.to_owned()))
+        };
     }
 
     pub fn dismiss_rejection(&mut self, tx: &mut Tx) -> bool {
@@ -543,27 +435,6 @@ impl BoxApp {
             tx.instant();
         }
         dismissed
-    }
-
-    fn activity_checked(&mut self, read: check::Read, tx: &mut Tx) {
-        let Screen::Connected(connection) = &mut self.activity.screen else {
-            return;
-        };
-        let view = self.activity.view;
-        let inactive = self.activity.inactive.filter;
-        let now = tx.unix_ms();
-        match read {
-            check::Read::Unauthorized => return self.end_connection(Removal::Reconnect, tx),
-            check::Read::Complete(threads) => {
-                connection.update(view, inactive, tx, |c| c.this_mac.complete(now, threads))
-            }
-            check::Read::Failed(failure) => {
-                connection.update(view, inactive, tx, |c| c.this_mac.fail(failure))
-            }
-        }
-        connection.next_check = tx.clock() + 30.;
-        tx.wake_at_key(TIMER, connection.next_check.min(connection.expires));
-        tx.instant();
     }
 
     fn show_activity(&mut self, screen: Screen, tx: &mut Tx) {
@@ -583,7 +454,8 @@ impl BoxApp {
     ) -> bool {
         let attempt = Arc::downgrade(&self.activity.attempt);
         let guard = attempt.clone();
-        self.background(
+        Self::background(
+            self.handle.clone(),
             move || work(attempt),
             move |app, result, tx| {
                 if guard.strong_count() > 0 {
@@ -594,11 +466,11 @@ impl BoxApp {
     }
 
     fn background<T: Send + 'static>(
-        &self,
+        handle: Option<AppHandle<Self>>,
         work: impl FnOnce() -> T + Send + 'static,
         finish: impl FnOnce(&mut Self, T, &mut Tx) + Send + 'static,
     ) -> bool {
-        let Some(handle) = self.handle.clone() else {
+        let Some(handle) = handle else {
             return false;
         };
         thread::Builder::new()
@@ -706,38 +578,6 @@ impl BoxApp {
             self.stop_approval(Some("Approval timed out. Try again."), tx);
             return true;
         }
-        if let Screen::Connected(connection) = &mut self.activity.screen {
-            if now >= connection.expires || oauth::now() >= connection.grant.expires {
-                self.end_connection(Removal::Reconnect, tx);
-                return true;
-            }
-            let changed = connection.changes_at.is_some_and(|at| tx.unix_ms() >= at);
-            if changed {
-                connection.update(
-                    self.activity.view,
-                    self.activity.inactive.filter,
-                    tx,
-                    |_| {},
-                );
-            }
-            if now >= connection.next_check {
-                connection.next_check = f64::INFINITY;
-                tx.wake_at_key(TIMER, connection.expires);
-                let grant = connection.grant.clone();
-                let name = self.activity.name();
-                let launcher = self.activity.launcher.clone();
-                if !self.activity_task(
-                    move |attempt| (check::this_mac(name, &grant, &attempt), launcher.handler()),
-                    |app, (read, handler), tx| {
-                        app.activity.update_direct_link(handler);
-                        app.activity_checked(read, tx);
-                    },
-                ) {
-                    self.activity_checked(check::Read::Failed(Failure::Unavailable), tx);
-                }
-            }
-            return changed;
-        }
-        false
+        self.check_activity(now, false, tx)
     }
 }

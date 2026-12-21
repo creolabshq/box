@@ -1,4 +1,5 @@
 mod inactive;
+mod machines;
 mod open;
 mod views;
 
@@ -380,7 +381,13 @@ fn the_board_shows_each_main_thread_on_this_mac_once_in_status_order() {
     let Screen::Connected(connection) = &app.state.activity.screen else {
         panic!("Not connected");
     };
-    let kept = format!("{:?}", connection.this_mac.threads());
+    let kept = format!(
+        "{:?}",
+        connection
+            .machines()
+            .flat_map(|m| m.threads(NOW))
+            .collect::<Vec<_>>()
+    );
     for secret in ["marker", "Users", "dev-grant"] {
         assert!(!kept.contains(secret), "{kept}");
     }
@@ -765,6 +772,7 @@ fn cards_and_rows_are_reachable_by_keyboard_in_both_appearances_and_widths() {
                 if view == "List" && width == 460. {
                     assert!(rect("Almanac · This Mac")[1] > rect("Review the print proof")[1]);
                 }
+                let manage = app.find("manage").unwrap();
                 app.focus_by_role("button", "Manage connection");
                 app.frame(0.);
                 press(&mut app, Key::Tab);
@@ -787,6 +795,7 @@ fn cards_and_rows_are_reachable_by_keyboard_in_both_appearances_and_widths() {
                 }
                 press(&mut app, Key::Down);
                 assert_eq!(focused(&app), order[3]);
+                assert_eq!(app.find("manage"), Some(manage));
                 if width == 460. {
                     click(&mut app, if view == "List" { "kanban" } else { "list" });
                     app.settle_all();

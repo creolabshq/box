@@ -179,26 +179,85 @@ pub enum State {
     Loading,
     Incomplete,
     Unavailable,
+    LinkExpired,
     Checked(i64),
     LastKnown(i64),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Link {
+    #[default]
+    Local,
+    Reachable(i64),
+    Unreachable(i64),
+    Expired,
+}
+
+impl Link {
+    fn expires(self) -> Option<i64> {
+        match self {
+            Self::Reachable(at) | Self::Unreachable(at) => Some(at),
+            Self::Local | Self::Expired => None,
+        }
+    }
+
+    pub fn reachable(self) -> bool {
+        matches!(self, Self::Local | Self::Reachable(_))
+    }
+
+    fn expired(self, now: i64) -> bool {
+        self == Self::Expired || self.expires().is_some_and(|at| at <= now)
+    }
 }
 
 #[derive(Default)]
 pub struct Machine {
     pub name: String,
+    link: Link,
     result: Option<(i64, Vec<MainThread>)>,
     failure: Option<Failure>,
 }
 
 impl Machine {
-    pub fn new(name: &str) -> Self {
+    pub fn new(name: String) -> Self {
         Self {
-            name: name.into(),
+            name,
             ..Self::default()
         }
     }
 
+    pub fn link(&self) -> Link {
+        self.link
+    }
+
+    pub fn set_link(&mut self, link: Link, now: i64) {
+        self.expire(now);
+        self.link = link;
+        if matches!(link, Link::Unreachable(_)) {
+            self.fail(Failure::Unavailable);
+        }
+        self.expire(now);
+    }
+
+    pub fn start_check(&mut self) {
+        if self.result.is_none() {
+            self.failure = None;
+        }
+    }
+
+    pub fn expire(&mut self, now: i64) {
+        if self.link.expired(now) {
+            self.link = Link::Expired;
+            self.result = None;
+            self.failure = None;
+        }
+    }
+
     pub fn complete(&mut self, at: i64, threads: impl IntoIterator<Item = MainThread>) {
+        self.expire(at);
+        if !self.link.reachable() {
+            return;
+        }
         let mut kept: HashMap<(String, String), MainThread> = HashMap::new();
         for thread in threads {
             let key = (thread.machine.clone(), thread.id.clone());
@@ -214,10 +273,15 @@ impl Machine {
     }
 
     pub fn fail(&mut self, failure: Failure) {
-        self.failure = Some(failure);
+        if self.link != Link::Expired {
+            self.failure = Some(failure);
+        }
     }
 
     pub fn state(&self, now: i64) -> State {
+        if self.link.expired(now) {
+            return State::LinkExpired;
+        }
         match (&self.result, self.failure) {
             (None, None) => State::Loading,
             (None, Some(Failure::Incomplete)) => State::Incomplete,
@@ -227,7 +291,10 @@ impl Machine {
         }
     }
 
-    pub fn threads(&self) -> &[MainThread] {
+    pub fn threads(&self, now: i64) -> &[MainThread] {
+        if self.link.expired(now) {
+            return &[];
+        }
         self.result.as_ref().map_or(&[], |(_, threads)| threads)
     }
 }
@@ -268,7 +335,7 @@ pub fn board<'a>(
                 _ => None,
             };
             machine
-                .threads()
+                .threads(now)
                 .iter()
                 .filter(move |thread| thread.visible(now, inactive))
                 .map(move |thread| Card {
@@ -313,10 +380,11 @@ pub fn next_change<'a>(
                 _ => None,
             };
             machine
-                .threads()
+                .threads(now)
                 .iter()
                 .flat_map(move |thread| thread.changes(inactive))
                 .chain(stale)
+                .chain(machine.link.expires())
         })
         .filter(|&at| at > now)
         .min()
@@ -641,7 +709,7 @@ mod tests {
                 first,
             ],
         );
-        let mut threads: Vec<_> = machine.threads().iter().collect();
+        let mut threads: Vec<_> = machine.threads(NOW).iter().collect();
         threads.sort_by_key(|thread| &thread.id);
         assert_eq!(threads, [&same_title, &newer]);
     }
@@ -709,6 +777,38 @@ mod tests {
         assert_eq!(machine.state(NOW + 30_001), State::LastKnown(NOW + 30_000));
         machine.complete(NOW + 31_000, []);
         assert_eq!(machine.state(NOW + 31_000), State::Checked(NOW + 31_000));
+    }
+
+    #[test]
+    fn a_link_loses_its_result_at_expiry_even_if_the_machine_is_offline() {
+        let mut cedar = checked(NOW, [thread("cedar", "proof", AwaitingResponse, Some(NOW))]);
+        cedar.name = "Cedar".into();
+        let choice = Inactive::default();
+        cedar.set_link(Link::Unreachable(NOW + 500), NOW);
+        assert_eq!(cedar.state(NOW), State::LastKnown(NOW));
+        assert_eq!(
+            board([&cedar], NOW, choice)[0].cards[0].machine_name,
+            "Cedar"
+        );
+        assert_eq!(next_change([&cedar], NOW, choice), Some(NOW + 500));
+        cedar.expire(NOW + 499);
+        assert_eq!(cedar.threads(NOW + 499).len(), 1);
+        assert!(board([&cedar], NOW + 500, choice).is_empty());
+        cedar.expire(NOW + 500);
+        assert_eq!(cedar.state(NOW + 500), State::LinkExpired);
+        assert!(cedar.result.is_none());
+        cedar.fail(Failure::Unavailable);
+        assert_eq!(cedar.state(NOW + 501), State::LinkExpired);
+        cedar.set_link(Link::Reachable(NOW + HOUR), NOW + 502);
+        assert_eq!(cedar.state(NOW + 502), State::Loading);
+        assert!(board([&cedar], NOW + 502, choice).is_empty());
+        cedar.complete(
+            NOW + 503,
+            [thread("cedar", "proof", AwaitingResponse, Some(NOW))],
+        );
+        cedar.set_link(Link::Reachable(NOW + 2 * HOUR), NOW + HOUR);
+        assert_eq!(cedar.state(NOW + HOUR), State::Loading);
+        assert!(cedar.threads(NOW + HOUR).is_empty());
     }
 
     #[test]

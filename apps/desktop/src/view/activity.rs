@@ -267,6 +267,7 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
             State::Loading => "Loading".to_owned(),
             State::Incomplete => "Incomplete".to_owned(),
             State::Unavailable => "Unavailable".to_owned(),
+            State::LinkExpired => "Link expired".to_owned(),
             State::Checked(at) => format!("Checked {}", when(at)),
             State::LastKnown(at) => format!("Last known {}", when(at)),
         };
@@ -292,18 +293,24 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
         .gap(12.)
         .center_y()
         .children(machines)
+        .children(connection.links_unavailable.then(|| {
+            text("Linked machines unavailable")
+                .font(k.ty.text_small)
+                .color(c.text_muted)
+        }))
         .child(el().grow(1.))
         .child(action(k, "manage", "Manage connection", false).on_press(BoxApp::manage_connection));
     let columns = board(connection.machines(), now, activity.inactive.filter);
     let content = if columns.is_empty() {
-        let empty = connection
-            .machines()
-            .all(|machine| matches!(machine.state(now), State::Checked(_)))
-            .then(|| {
-                text("No matching activity")
-                    .font(k.ty.body)
-                    .color(c.text_muted)
-            });
+        let empty = (!connection.links_unavailable
+            && connection.machines().all(|machine| {
+                matches!(machine.state(now), State::Checked(_) | State::LinkExpired)
+            }))
+        .then(|| {
+            text("No matching activity")
+                .font(k.ty.body)
+                .color(c.text_muted)
+        });
         col().w_full().padding(16.).children(empty)
     } else {
         let entries = match activity.view {
@@ -337,11 +344,9 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
                 false
             })
     };
-    col()
-        .key("activity-page")
-        .grow(1.)
-        .min_h(0.)
+    let header = col()
         .w_full()
+        .max_h_frac(0.5)
         .scroll(ScrollSpec::default())
         .children((!notices.is_empty()).then(|| {
             col()
@@ -359,9 +364,22 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
                 "Box couldn’t save the view. Your choice applies until you quit Box.",
             )
             .px(16.)
-        }))
+        }));
+    col()
+        .key("activity-page")
+        .grow(1.)
+        .min_h(0.)
+        .w_full()
+        .child(header)
         .child(el().h(1.).w_full().fill(c.border_muted))
-        .child(content)
+        .child(
+            col()
+                .grow(1.)
+                .min_h(0.)
+                .w_full()
+                .scroll(ScrollSpec::default())
+                .child(content),
+        )
 }
 
 fn kanban(columns: &[Column], connection: &Connection, k: &Kit, cx: &Cx<BoxApp>) -> El {

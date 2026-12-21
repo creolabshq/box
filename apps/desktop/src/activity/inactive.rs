@@ -83,7 +83,7 @@ impl BoxApp {
         setting.unsaved = prefs.set(KEY, value).is_err() || !prefs.is_persistent();
         setting.filter = filter;
         if let Screen::Connected(connection) = &mut self.activity.screen {
-            connection.update(self.activity.view, filter, tx, |_| {});
+            connection.publish(self.activity.view, filter, tx, |_| {});
         }
         self.close_inactive(tx);
         tx.focus("inactive", tx.focus_visible());

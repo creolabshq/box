@@ -1,5 +1,4 @@
 use super::*;
-use box_core::activity::{Failure, Machine, Status};
 use rune::rune_a11y::Action;
 
 #[test]
@@ -110,45 +109,24 @@ fn cedar_keeps_its_own_focus_and_last_known_entries_in_both_views() {
     let t3 = T3::new();
     let mac = Arc::new(Mac::default());
     let mut app = connect_on(&t3, &mac, Prefs::memory());
-    t3.check(
-        &mut app,
-        "dev-grant",
-        projects(),
+    let rows = |maps, dial| {
         json!([
-            thread("trail", "field-guide", "Index trail maps", "running", NOW),
-            thread("dial", "pocket-radio", "Tune the dial", "waiting", NOW),
-        ]),
-    );
-    wait(&mut app, |app| (cards(app).len() == 2).then_some(()));
-    let Screen::Connected(connection) = &mut app.state.activity.screen else {
-        panic!()
+            thread("trail", "shared", "Index trail maps", maps, NOW),
+            thread("dial", "shared", "Tune the dial", dial, NOW),
+        ])
     };
-    let mut cedar = Machine::new("Cedar");
-    cedar.complete(
-        NOW - 5_000,
-        connection
-            .this_mac
-            .threads()
-            .iter()
-            .cloned()
-            .map(|mut thread| {
-                thread.machine = "cedar".into();
-                if thread.id == "trail" {
-                    thread.status = Status::Completed;
-                } else {
-                    thread.status = Status::InProgress;
-                    thread.wait = None;
-                }
-                thread
-            }),
-    );
-    cedar.fail(Failure::Unavailable);
-    connection.linked.push(cedar);
-    click(&mut app, "activity");
-
-    let checked = format!("Last known {}", when(NOW - 5_000));
+    let (local, remote) = machines::both(&t3, &mut app);
+    machines::complete(&t3, &mut app, local, rows("running", "waiting"));
+    machines::complete(&t3, &mut app, remote, rows("completed", "running"));
+    wait(&mut app, |app| (cards(app).len() == 4).then_some(()));
+    app.frame(30.);
+    let (local, remote) = machines::both(&t3, &mut app);
+    machines::complete(&t3, &mut app, local, rows("running", "waiting"));
+    remote.request.respond(503, "", json!({}));
+    let checked = format!("Last known {}", when(NOW));
+    wait(&mut app, |app| app.find_by_role("text", &checked).ok());
     let maps = format!(
-        "{checked}. Index trail maps. Completed. Field Guide, Cedar. Last activity {}. Open in T3 Code",
+        "{checked}. Index trail maps. Completed. Almanac, Cedar. Last activity {}. Open in T3 Code",
         when(NOW)
     );
     let local = card("Index trail maps", "In progress", "Field Guide", Some(NOW));
@@ -186,7 +164,7 @@ fn cedar_keeps_its_own_focus_and_last_known_entries_in_both_views() {
     mac.accepts.store(false, Ordering::SeqCst);
     press(&mut app, Key::Enter);
     assert_eq!(open::launches(&mut app, &mac, 3)[2], route);
-    let error = "macOS couldn’t open this main thread. Select it again to retry, or find it in T3 Code under Cedar → Field Guide → Index trail maps.";
+    let error = "macOS couldn’t open this main thread. Select it again to retry, or find it in T3 Code under Cedar → Almanac → Index trail maps.";
     assert!(app.find_by_role("text", error).is_ok());
     assert_eq!(
         app.take_announcements(),

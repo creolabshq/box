@@ -260,7 +260,7 @@ pub enum Redemption {
 impl Exchange {
     pub fn redeem(self, store: &super::Store) -> Redemption {
         let start = now();
-        let Some(response) = http::send(post(&self.token, self.body)) else {
+        let Ok(response) = http::send(post(&self.token, self.body)) else {
             return Redemption::Unconfirmed;
         };
         let status = response.status();
@@ -310,7 +310,7 @@ impl Exchange {
 impl Grant {
     pub fn revoke(self) -> bool {
         http::send(post(&self.revoke, form_data(&[("token", &self.token)])))
-            .is_some_and(|r| r.status() == 200)
+            .is_ok_and(|r| r.status() == 200)
     }
 
     pub fn expiry(&self) -> String {
