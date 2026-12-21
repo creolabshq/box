@@ -326,7 +326,7 @@ fn header(app: &BoxApp, k: &Kit, compact: bool, docked: bool, inset: f32) -> El 
         .child(text(title).font(TITLE).color(c.text_base))
         .child(el().grow(1.));
     if app.page == Page::Activity
-        && matches!(app.activity.screen, crate::activity::Screen::Connected(_))
+        && matches!(&app.activity.screen, crate::activity::Screen::Connected(connection) if !connection.manage)
     {
         return bar.child(
             button(k, "refresh", "Refresh")

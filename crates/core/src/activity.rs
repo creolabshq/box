@@ -66,7 +66,10 @@ impl Status {
     }
 
     fn active(self) -> bool {
-        self <= Self::Waiting
+        matches!(
+            self,
+            Self::AwaitingResponse | Self::InProgress | Self::Waiting
+        )
     }
 }
 

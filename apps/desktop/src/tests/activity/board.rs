@@ -517,6 +517,7 @@ fn losing_access_clears_the_board_and_ignores_a_late_reply() {
     app.frame(30.);
     let late = t3.call(&mut app, "dev-grant", "t3_environment_links");
     click(&mut app, "manage");
+    assert!(app.find("refresh").is_none());
     click(&mut app, "disconnect");
     t3.request(&mut app, "post /revoke")
         .respond(200, "", json!({}));
@@ -660,11 +661,12 @@ fn every_card_is_reachable_by_keyboard_in_both_appearances_and_widths() {
     for dark in [false, true] {
         app.set_system_dark(dark);
         app.frame(0.);
-        assert_eq!(focused(&app), order[0]);
-        for label in &order[1..] {
-            press(&mut app, Key::Down);
-            assert_eq!(&focused(&app), label);
+        for (index, label) in order.iter().enumerate() {
+            if index > 0 {
+                press(&mut app, Key::Down);
+            }
             let card = app.elements().into_iter().find(|e| e.focused).unwrap();
+            assert_eq!(card.label.as_ref(), Some(label));
             assert!(card.focus_visible);
         }
         press(&mut app, Key::Down);

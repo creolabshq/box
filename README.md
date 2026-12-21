@@ -35,8 +35,10 @@ edition’s entry in T3 Code under **Settings → Sharing & access**.
 After you connect, **Agent activity** shows the main threads of all
 projects on this Mac on one board. **Awaiting response** comes first. Each
 card shows the title, project, machine, any wait reason and the main
-thread’s last activity. Box hides inactive main threads after 7 days and
-does not show subagents.
+thread’s last activity. Requests, work in progress and waits always show.
+Box hides other main threads that T3 Code reports as settled. It hides the
+rest 7 days after their last activity, or keeps them when that time is
+unknown. Box does not show subagents.
 
 Box checks every 30 seconds. Select **Refresh** to check now. The time of
 the last complete check shows beside **This Mac**. If a check fails, Box
