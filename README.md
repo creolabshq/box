@@ -51,6 +51,15 @@ the last complete check shows beside **This Mac**. If a check fails, Box
 marks the earlier result **Last known** and leaves it out of the counts.
 Box only lists machines, projects and threads. It does not read messages.
 
+Click a card, press Return or use VoiceOver to open that main thread in
+T3 Code. Last known cards open the same way. Box builds the link only from
+the machine and thread IDs. If T3 Code is not the app that opens `t3code`
+links on this Mac, cards show **Direct link unavailable** and open nothing.
+Box checks this with each check and again when you select a card. If macOS
+cannot open the link, Box shows the machine, project and title below the
+card so you can find the thread in T3 Code. Select the card again to retry,
+or press Escape to close the message.
+
 ## Check for updates
 
 Box checks GitHub Releases in the background. To check now, choose

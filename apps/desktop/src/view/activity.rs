@@ -11,6 +11,8 @@ use rune::{
 use rune_kit::{Kit, Placement, Popover, TextInput};
 
 const MACHINE: &str = "This Mac";
+const OPEN: &str = "Open in T3 Code";
+const UNAVAILABLE: &str = "Direct link unavailable";
 
 pub fn page(activity: &Activity, k: &Kit, cx: &Cx<BoxApp>) -> El {
     let c = &k.c;
@@ -292,8 +294,8 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
             .focus_group_axis(FocusGroupAxis::Vertical)
             .focus_group_wrap(false)
             .focus_group_memory(true)
-            .on_key(across_columns)
-            .children(columns.iter().map(|column| lane(column, k)))
+            .on_key(board_key)
+            .children(columns.iter().map(|column| lane(column, connection, k)))
     };
     col()
         .key("activity-page")
@@ -321,7 +323,7 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
         )
 }
 
-fn lane(column: &Column, k: &Kit) -> El {
+fn lane(column: &Column, connection: &Connection, k: &Kit) -> El {
     let c = &k.c;
     let status = column.status.label();
     let current = column.current;
@@ -362,15 +364,43 @@ fn lane(column: &Column, k: &Kit) -> El {
                     .color(c.text_muted),
             );
         }
-        lane = lane.child(card(entry, k));
+        lane = lane.child(card(entry, connection.direct_link, k));
+        let thread = entry.thread;
+        if connection
+            .rejected
+            .as_ref()
+            .is_some_and(|(machine, id)| *machine == thread.machine && *id == thread.id)
+        {
+            lane = lane.child(
+                text(rejection(thread))
+                    .w_full()
+                    .wrap()
+                    .px(3.)
+                    .font(k.ty.small)
+                    .color(c.danger.fg),
+            );
+        }
     }
     lane
 }
 
-fn card(card: &Card, k: &Kit) -> El {
+pub fn rejection(thread: &MainThread) -> String {
+    format!(
+        "macOS couldn’t open this main thread. Select it again to retry, or find it in T3 Code under {MACHINE} → {} → {}.",
+        project(thread),
+        thread.title
+    )
+}
+
+fn project(thread: &MainThread) -> &str {
+    thread.project.as_deref().unwrap_or("Unknown project")
+}
+
+fn card(card: &Card, direct_link: bool, k: &Kit) -> El {
     let c = &k.c;
     let thread = card.thread;
-    let project = thread.project.as_deref().unwrap_or("Unknown project");
+    let project = project(thread);
+    let action = if direct_link { OPEN } else { UNAVAILABLE };
     let activity = thread.updated.map_or("Unknown".to_owned(), when);
     let mut name = Vec::new();
     name.extend(card.last_known.map(|at| format!("Last known {}", when(at))));
@@ -379,6 +409,7 @@ fn card(card: &Card, k: &Kit) -> El {
     name.extend(thread.wait.map(|wait| wait.label().to_owned()));
     name.push(format!("{project}, {MACHINE}"));
     name.push(format!("Last activity {activity}"));
+    name.push(action.to_owned());
     let small = |value: &str| text(value).font(k.ty.small).color(c.text_muted);
     let content = col()
         .w_full()
@@ -400,11 +431,15 @@ fn card(card: &Card, k: &Kit) -> El {
                 .child(el().grow(1.))
                 .child(small(&activity)),
         )
+        .children((!direct_link).then(|| small(UNAVAILABLE)))
         .a11y_hidden();
+    let (machine, id) = (thread.machine.clone(), thread.id.clone());
     let entry = col()
         .key(key(thread))
+        .role("button")
         .label(name.join(". "))
         .focusable(true)
+        .press_on_return()
         .tab_always(true)
         .no_window_drag()
         .w_full()
@@ -416,8 +451,13 @@ fn card(card: &Card, k: &Kit) -> El {
         } else {
             c.bg_base
         })
-        .child(content);
-    k.focus_ring(entry, super::theme::FOCUS.width, super::theme::FOCUS.offset)
+        .child(content)
+        .on_press(move |app: &mut BoxApp, tx: &mut Tx| app.open_thread(&machine, &id, tx));
+    k.focus_ring(
+        k.interactive(entry),
+        super::theme::FOCUS.width,
+        super::theme::FOCUS.offset,
+    )
 }
 
 fn key(thread: &MainThread) -> String {
@@ -433,10 +473,11 @@ fn when(at: i64) -> String {
     )
 }
 
-fn across_columns(app: &mut BoxApp, event: &KeyEvent, tx: &mut Tx) -> bool {
+fn board_key(app: &mut BoxApp, event: &KeyEvent, tx: &mut Tx) -> bool {
     let side = match event.key {
         Key::Left => -1,
         Key::Right => 1,
+        Key::Escape if event.mods == Mods::NONE => return app.dismiss_rejection(tx),
         _ => return false,
     };
     let (Screen::Connected(connection), Some(focused), Mods::NONE) =
