@@ -149,10 +149,13 @@ impl Activity {
         self.store.name
     }
 
-    fn found(&mut self, handler: Option<String>) -> bool {
+    fn update_direct_link(&mut self, handler: Option<String>) -> bool {
         let direct_link = handler.as_deref() == Some(launch::T3_CODE);
         if let Screen::Connected(connection) = &mut self.screen {
             connection.direct_link = direct_link;
+            if !direct_link {
+                connection.rejected = None;
+            }
         }
         direct_link
     }
@@ -369,7 +372,7 @@ impl BoxApp {
         self.activity_task(
             move |_| check.handler(),
             move |app, handler, tx| {
-                if app.activity.found(handler) {
+                if app.activity.update_direct_link(handler) {
                     let accepted = launcher.open(&route);
                     if let Screen::Connected(connection) = &mut app.activity.screen {
                         connection.rejected = (!accepted).then_some(entry);
@@ -562,7 +565,7 @@ impl BoxApp {
                 if !self.activity_task(
                     move |attempt| (check::this_mac(name, &grant, &attempt), launcher.handler()),
                     |app, (read, handler), tx| {
-                        app.activity.found(handler);
+                        app.activity.update_direct_link(handler);
                         app.activity_checked(read, tx);
                     },
                 ) {

@@ -233,6 +233,19 @@ fn without_t3_code_as_the_handler_an_entry_launches_nothing_until_a_check_or_sel
     show(&mut app, &available);
     assert_eq!(shown_text(&app, UNAVAILABLE), 0);
 
+    for (handler, expected) in [
+        (None, [request.clone(), running.clone()]),
+        (Some(T3_CODE), available.clone()),
+        (Some(OTHER_APP), [request.clone(), running.clone()]),
+        (Some(T3_CODE), available.clone()),
+    ] {
+        mac.handle_with(handler);
+        click(&mut app, "refresh");
+        t3.check(&mut app, "dev-grant", projects(), json!([proof(), trail()]));
+        show(&mut app, &expected);
+    }
+    assert!(mac.launched().is_empty());
+
     mac.handle_with(None);
     return_on(&mut app, &available[1]);
     show(&mut app, &[request.clone(), running.clone()]);
@@ -284,8 +297,16 @@ fn a_rejected_launch_names_the_main_thread_once_and_the_next_selection_retries()
     assert_eq!(announced(&mut app), [(error.into(), LiveRegion::Assertive)]);
     assert_eq!(shown_text(&app, error), 1);
 
+    mac.handle_with(None);
+    click(&mut app, "refresh");
+    t3.check(&mut app, "dev-grant", projects(), json!([proof(), trail()]));
+    let unavailable = labels(UNAVAILABLE);
+    show(&mut app, &unavailable);
+    assert_eq!(shown_text(&app, error), 0);
+
+    mac.handle_with(Some(T3_CODE));
     mac.accepts.store(true, Ordering::SeqCst);
-    voice_over(&mut app, &board[1]);
+    voice_over(&mut app, &unavailable[1]);
     assert_eq!(launches(&mut app, &mac, 3), vec![route("trail"); 3]);
     app.frame(0.);
     assert!(app.find_by_role("text", error).is_err());

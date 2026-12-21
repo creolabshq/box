@@ -597,7 +597,15 @@ fn a_main_thread_follows_its_own_status_and_leaves_at_exactly_seven_days() {
         NOW - 7 * DAY + 1000,
     );
     t3.check(&mut app, "dev-grant", projects(), json!([legend]));
-    wait(&mut app, |app| (cards(app).len() == 1).then_some(()));
+    let legend = card(
+        "Draw the legend",
+        "Completed",
+        "Field Guide",
+        Some(NOW - 7 * DAY + 1000),
+    );
+    wait(&mut app, |app| {
+        (cards(app) == [legend.as_str()]).then_some(())
+    });
     app.frame(0.999);
     assert_eq!(cards(&app).len(), 1);
     app.frame(0.001);
