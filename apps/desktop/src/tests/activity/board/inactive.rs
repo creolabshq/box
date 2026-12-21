@@ -154,6 +154,32 @@ fn last_known_cards_use_the_new_day_limit_and_their_own_clock() {
 }
 
 #[test]
+fn the_editor_keeps_the_applied_limit_when_another_preference_saves_after_a_failure() {
+    let t3 = T3::new();
+    let dir = std::env::temp_dir().join(format!("box-limit-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("prefs.json");
+    let mut prefs = Prefs::at(&path);
+    prefs.set("unconfirmedRevocation", &true).unwrap();
+    let mut app = connect(&t3, prefs);
+    t3.check(&mut app, "dev-grant", projects(), json!([]));
+    wait(&mut app, |app| app.find("inactive"));
+
+    std::fs::rename(&path, dir.join("saved")).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    click(&mut app, "inactive");
+    press(&mut app, Key::Tab);
+    enter_days(&mut app, "12");
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::rename(dir.join("saved"), &path).unwrap();
+    click(&mut app, "dismiss-revocation");
+    click(&mut app, "inactive");
+    let days = app.find_by_role("textbox", "Days").unwrap().text;
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(days.as_deref(), Some("12"));
+}
+
+#[test]
 fn only_valid_choices_survive_relaunch_in_the_same_edition() {
     let t3 = T3::new();
     let vault = Arc::new(Vault::default());

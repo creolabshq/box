@@ -8,6 +8,7 @@ const KEY: &str = "inactiveMainThreads";
 #[derive(Default)]
 pub struct InactiveThreads {
     pub filter: Inactive,
+    applied_days: String,
     pub editing: Option<Inactive>,
     pub days: TextEdit,
     pub invalid: bool,
@@ -25,16 +26,17 @@ fn duration(value: &str) -> Option<(Inactive, &str)> {
 
 impl InactiveThreads {
     pub fn load(prefs: &Prefs) -> Self {
-        let filter = match prefs.get::<String>(KEY).as_deref() {
+        let value = prefs.get::<String>(KEY);
+        let limit = value.as_deref().and_then(duration);
+        let filter = match value.as_deref() {
             Some("hide") => Inactive::Hide,
             Some("always") => Inactive::AlwaysShow,
-            Some(value) => duration(value)
-                .map(|(filter, _)| filter)
-                .unwrap_or_default(),
-            None => Inactive::default(),
+            _ => limit.map(|(filter, _)| filter).unwrap_or_default(),
         };
         Self {
             filter,
+            applied_days: limit
+                .map_or_else(|| DEFAULT_DAYS.to_string(), |(_, days)| days.to_owned()),
             ..Self::default()
         }
     }
@@ -43,13 +45,7 @@ impl InactiveThreads {
 impl BoxApp {
     pub fn edit_inactive(&mut self, tx: &mut Tx) {
         let setting = &mut self.activity.inactive;
-        let days = self
-            .activity
-            .prefs
-            .get::<String>(KEY)
-            .filter(|value| duration(value).is_some())
-            .unwrap_or_else(|| DEFAULT_DAYS.to_string());
-        setting.days = TextEdit::new(days);
+        setting.days = TextEdit::new(&setting.applied_days);
         setting.invalid = false;
         setting.editing = Some(setting.filter);
         let key = match setting.filter {
@@ -79,6 +75,7 @@ impl BoxApp {
                     tx.focus("input", true);
                     return;
                 };
+                setting.applied_days = valid.1.to_owned();
                 valid
             }
         };
