@@ -221,11 +221,9 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
             .on_key(across_columns)
             .children(columns.iter().map(|column| lane(column, k)))
     };
-    col()
-        .key("activity-page")
-        .grow(1.)
-        .min_h(0.)
+    let header = col()
         .w_full()
+        .max_h_frac(0.5)
         .scroll(ScrollSpec::default())
         .children((!notices.is_empty()).then(|| {
             col()
@@ -236,9 +234,22 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
                 .items_start()
                 .children(notices)
         }))
-        .child(sources)
+        .child(sources);
+    col()
+        .key("activity-page")
+        .grow(1.)
+        .min_h(0.)
+        .w_full()
+        .child(header)
         .child(el().h(1.).w_full().fill(c.border_muted))
-        .child(content)
+        .child(
+            col()
+                .grow(1.)
+                .min_h(0.)
+                .w_full()
+                .scroll(ScrollSpec::default())
+                .child(content),
+        )
 }
 
 fn lane(column: &Column, k: &Kit) -> El {

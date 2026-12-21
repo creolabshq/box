@@ -601,7 +601,9 @@ fn a_main_thread_follows_its_own_status_and_leaves_at_exactly_seven_days() {
         NOW - 7 * DAY + 1000,
     );
     t3.check(&mut app, "dev-grant", projects(), json!([legend]));
-    wait(&mut app, |app| (cards(app).len() == 1).then_some(()));
+    wait(&mut app, |app| {
+        app.find_by_role("group", "Completed, 1 current").ok()
+    });
     app.frame(0.999);
     assert_eq!(cards(&app).len(), 1);
     app.frame(0.001);
@@ -699,10 +701,13 @@ fn every_card_is_reachable_by_keyboard_in_both_appearances_and_widths() {
         let ([x1, y1, ..], [x2, y2, ..]) = (pair[0].1, pair[1].1);
         x1 == x2 && y2 > y1
     }));
+    let manage = app.find("manage").unwrap();
     for label in &order[1..] {
         press(&mut app, Key::Down);
         assert_eq!(&focused(&app), label);
     }
+    app.settle_all();
+    assert_eq!(app.find("manage"), Some(manage));
     for label in order[..3].iter().rev() {
         press(&mut app, Key::Up);
         assert_eq!(&focused(&app), label);

@@ -33,6 +33,25 @@ pub enum Reply {
     Failed,
 }
 
+fn transport_error(error: Error) -> Reply {
+    use std::io::ErrorKind::{
+        BrokenPipe, ConnectionAborted, ConnectionReset, NotConnected, UnexpectedEof,
+    };
+    match error {
+        Error::Connect(_) | Error::Dns(_) | Error::Tls(_) => Reply::ServerUnavailable,
+        Error::Io(err)
+            if matches!(
+                err.kind(),
+                BrokenPipe | ConnectionAborted | ConnectionReset | NotConnected | UnexpectedEof
+            ) =>
+        {
+            Reply::ServerUnavailable
+        }
+        Error::Timeout(_) => Reply::Unavailable,
+        _ => Reply::Failed,
+    }
+}
+
 pub fn call(
     name: &str,
     grant: &super::oauth::Grant,
@@ -62,8 +81,7 @@ pub fn call(
         .body(data);
     let response = match send(request) {
         Ok(response) => response,
-        Err(Error::Connect(_) | Error::Dns(_) | Error::Tls(_)) => return Reply::ServerUnavailable,
-        Err(_) => return Reply::Unavailable,
+        Err(error) => return transport_error(error),
     };
     if response.status() == 401
         || response
@@ -78,11 +96,11 @@ pub fn call(
     if response.status() != 200 {
         return Reply::Failed;
     }
-    let Some(mut data) = response
-        .read_to_end_limited(4 << 20)
-        .ok()
-        .and_then(|bytes| decode(&bytes))
-    else {
+    let bytes = match response.read_to_end_limited(4 << 20) {
+        Ok(bytes) => bytes,
+        Err(error) => return transport_error(error),
+    };
+    let Some(mut data) = decode(&bytes) else {
         return Reply::Failed;
     };
     let answered = data["jsonrpc"].as_str() == Some("2.0")

@@ -247,7 +247,7 @@ fn a_slow_machine_ages_during_its_read_without_delaying_manual_or_background_che
     press(&mut app, Key::Tab);
     app.frame(24.5);
     assert_eq!(cards(&app)[0], request);
-    assert!(t3.listener.accept().is_err());
+    assert_eq!(app.next_wake(), Some(Duration::from_millis(500)));
     app.frame(0.5);
     assert_eq!(lanes(&app)[0].0, "Awaiting response, 0 current");
     assert_eq!(lanes(&app)[1].0, "In progress, 1 current");
@@ -368,27 +368,37 @@ fn a_reconnected_machine_waits_for_its_interrupted_request_to_finish() {
 
 #[test]
 fn losing_the_server_during_a_linked_read_also_affects_this_mac() {
-    let t3 = T3::new();
-    let mut app = initial_check(&t3);
-    app.frame(30.);
-    let (mac, remote) = both(&t3, &mut app);
-    complete(&t3, &mut app, mac, json!([trail("waiting")]));
-    let held = threads(&t3, &mut app, remote);
-    wait(&mut app, |app| {
-        app.find_by_role("group", "Waiting, 1 current").ok()
-    });
-    drop(t3);
-    held.reply(json!({"threads":[], "nextCursor":1}));
-    wait(&mut app, |app| {
-        app.find_by_role("group", "Awaiting response, 0 current")
-            .ok()
-    });
-    assert!(app.find_by_role("group", "Waiting, 0 current").is_ok());
-    assert!(
-        cards(&app)
-            .iter()
-            .all(|name| name.starts_with("Last known"))
-    );
+    for during_body in [false, true] {
+        let t3 = T3::new();
+        let mut app = initial_check(&t3);
+        app.frame(30.);
+        let (mac, remote) = both(&t3, &mut app);
+        complete(&t3, &mut app, mac, json!([trail("waiting")]));
+        let mut held = threads(&t3, &mut app, remote);
+        wait(&mut app, |app| {
+            app.find_by_role("group", "Waiting, 1 current").ok()
+        });
+        drop(t3);
+        if during_body {
+            held.request
+                .stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 32\r\n\r\n{")
+                .unwrap();
+            drop(held);
+        } else {
+            held.reply(json!({"threads":[], "nextCursor":1}));
+        }
+        wait(&mut app, |app| {
+            app.find_by_role("group", "Awaiting response, 0 current")
+                .ok()
+        });
+        assert!(app.find_by_role("group", "Waiting, 0 current").is_ok());
+        assert!(
+            cards(&app)
+                .iter()
+                .all(|name| name.starts_with("Last known"))
+        );
+    }
 }
 
 #[test]
@@ -422,6 +432,12 @@ fn local_server_loss_affects_both_machines_and_a_rejected_grant_ends_all_checks(
 fn a_first_unavailable_or_partial_check_cannot_confirm_an_empty_board() {
     let t3 = T3::new();
     let mut app = connect(&t3, Prefs::memory());
+    t3.links(&mut app, TOKEN);
+    t3.call(&mut app, TOKEN, "t3_project_list")
+        .request
+        .respond(500, "", json!({}));
+    wait(&mut app, |app| app.find_by_role("text", "Unavailable").ok());
+    click(&mut app, "refresh");
     discover(&t3, &mut app, cedar("unreachable", NOW + DAY));
     let mac = t3.call(&mut app, TOKEN, "t3_project_list");
     complete(&t3, &mut app, mac, json!([]));

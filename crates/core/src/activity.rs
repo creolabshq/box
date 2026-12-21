@@ -194,6 +194,7 @@ impl Machine {
     }
 
     pub fn set_link(&mut self, link: Link, now: i64) {
+        self.expire(now);
         self.link = link;
         if matches!(link, Link::Unreachable(_)) {
             self.fail(Failure::Unavailable);
@@ -636,6 +637,13 @@ mod tests {
         cedar.set_link(Link::Reachable(NOW + HOUR), NOW + 502);
         assert_eq!(cedar.state(NOW + 502), State::Loading);
         assert!(board([&cedar], NOW + 502).is_empty());
+        cedar.complete(
+            NOW + 503,
+            [thread("cedar", "proof", AwaitingResponse, Some(NOW))],
+        );
+        cedar.set_link(Link::Reachable(NOW + 2 * HOUR), NOW + HOUR);
+        assert_eq!(cedar.state(NOW + HOUR), State::Loading);
+        assert!(cedar.threads(NOW + HOUR).is_empty());
     }
 
     #[test]

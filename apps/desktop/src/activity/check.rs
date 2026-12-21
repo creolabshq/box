@@ -96,7 +96,7 @@ pub fn read(
         match http::call(name, grant, id, tool, arguments) {
             Reply::Data(page) => Ok(page),
             Reply::Unauthorized => Err(Error::Unauthorized),
-            Reply::Failed => Err(Error::Failed(Failure::Incomplete)),
+            Reply::Failed => Err(Error::Failed(failure)),
             Reply::Unavailable if remote => Err(Error::Failed(failure)),
             Reply::Unavailable | Reply::ServerUnavailable => Err(Error::ServerUnavailable(failure)),
         }
