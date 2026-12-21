@@ -56,6 +56,10 @@ pub fn page(activity: &Activity, k: &Kit) -> El {
         }))
         .children(activity.unconfirmed.then(|| {
             action("dismiss-revocation", "Dismiss warning", false).on_press(BoxApp::dismiss_revocation)
+        }))
+        .children(activity.warning_error.map(alert))
+        .children(activity.warning_error.map(|_| {
+            action("retry-warning", "Retry saving settings", false).on_press(BoxApp::retry_warning)
         }));
     let body = match &activity.screen {
         Screen::Picker => body.child(heading("Choose a connection")).child(

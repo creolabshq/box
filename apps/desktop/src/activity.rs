@@ -78,7 +78,8 @@ pub struct Activity {
     attempt: Arc<()>,
     store: Store,
     pub unconfirmed: bool,
-    revoking: usize,
+    pub warning_error: Option<&'static str>,
+    pending_grant_requests: usize,
     pub reconnect: bool,
     pending_removal: Option<Removal>,
     prefs: Prefs,
@@ -115,7 +116,8 @@ impl Activity {
                 credentials,
             },
             unconfirmed: prefs.get(REVOCATION_WARNING).unwrap_or(false),
-            revoking: 0,
+            warning_error: None,
+            pending_grant_requests: 0,
             reconnect: false,
             pending_removal: prefs.get::<bool>(KEEP_SERVER).map(|keep| {
                 if keep {
@@ -133,13 +135,24 @@ impl Activity {
     }
 
     fn save_revocation_warning(&mut self) {
-        let pending = self.unconfirmed || self.revoking > 0;
-        if self.prefs.set(REVOCATION_WARNING, &pending).is_err() {
-            eprintln!("Couldn’t save the T3 Code revocation warning.");
-        }
+        self.warning_error = if self.unconfirmed || self.pending_grant_requests > 0 {
+            let saved =
+                self.prefs.set(REVOCATION_WARNING, &true).is_ok() && self.prefs.is_persistent();
+            (!saved).then_some("Box couldn’t save the access reminder. Retry before quitting or the reminder may be lost.")
+        } else {
+            self.prefs.remove(REVOCATION_WARNING).is_err().then_some(
+                "Box couldn’t clear the access reminder. It may return when you reopen Box.",
+            )
+        };
     }
 
-    fn record_revocation(&mut self, confirmed: bool) {
+    fn begin_grant_request(&mut self) {
+        self.pending_grant_requests += 1;
+        self.save_revocation_warning();
+    }
+
+    fn finish_grant_request(&mut self, confirmed: bool) {
+        self.pending_grant_requests -= 1;
         self.unconfirmed |= !confirmed;
         self.save_revocation_warning();
     }
@@ -262,8 +275,7 @@ impl BoxApp {
         tx.cancel_wake(TIMER);
         self.activity.pending_removal = Some(removal);
         if revoke.is_some() {
-            self.activity.revoking += 1;
-            self.activity.save_revocation_warning();
+            self.activity.begin_grant_request();
         }
         self.restore_connection(tx);
         if let Some(grant) = revoke
@@ -274,15 +286,23 @@ impl BoxApp {
     }
 
     fn revocation_finished(&mut self, confirmed: bool, tx: &mut Tx) {
-        self.activity.revoking -= 1;
-        self.activity.record_revocation(confirmed);
+        self.activity.finish_grant_request(confirmed);
         tx.instant();
     }
 
     pub fn dismiss_revocation(&mut self, tx: &mut Tx) {
         self.activity.unconfirmed = false;
+        self.retry_warning(tx);
+    }
+
+    pub fn retry_warning(&mut self, tx: &mut Tx) {
         self.activity.save_revocation_warning();
-        tx.focus(self.activity.focus(), tx.focus_visible());
+        let focus = if self.activity.warning_error.is_some() {
+            "retry-warning"
+        } else {
+            self.activity.focus()
+        };
+        tx.focus(focus, tx.focus_visible());
         tx.instant();
     }
 
@@ -397,27 +417,29 @@ impl BoxApp {
                 tx.cancel_wake(TIMER);
                 self.show_activity(Screen::Busy, tx);
                 let store = self.activity.store.clone();
-                if !self.activity_task(
-                    move |_| exchange.redeem(&store),
-                    |app, result, tx| match result {
-                        oauth::Redemption::Saved(grant) => {
-                            app.restored(Ok(Access::Active(grant)), tx)
-                        }
-                        oauth::Redemption::Unsaved { revoked } => {
-                            app.activity.record_revocation(revoked);
-                            app.show_activity(Screen::Locked, tx);
-                        }
-                        oauth::Redemption::Unconfirmed => {
-                            app.activity.record_revocation(false);
-                            app.stop_approval(Some(UNAVAILABLE), tx);
-                        }
-                        oauth::Redemption::Rejected => app.stop_approval(Some(UNAVAILABLE), tx),
-                    },
-                ) {
+                self.activity.begin_grant_request();
+                if !self.activity_task(move |_| exchange.redeem(&store), Self::redeemed) {
+                    self.activity.finish_grant_request(true);
                     self.stop_approval(Some(UNAVAILABLE), tx);
                 }
             }
             _ => self.stop_approval(Some(UNAVAILABLE), tx),
+        }
+    }
+
+    fn redeemed(&mut self, result: oauth::Redemption, tx: &mut Tx) {
+        use oauth::Redemption;
+        let confirmed = !matches!(
+            result,
+            Redemption::Unconfirmed | Redemption::Unsaved { revoked: false }
+        );
+        self.activity.finish_grant_request(confirmed);
+        match result {
+            Redemption::Saved(grant) => self.restored(Ok(Access::Active(grant)), tx),
+            Redemption::Unsaved { .. } => self.show_activity(Screen::Locked, tx),
+            Redemption::Unconfirmed | Redemption::Rejected => {
+                self.stop_approval(Some(UNAVAILABLE), tx)
+            }
         }
     }
 

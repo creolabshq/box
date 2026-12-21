@@ -386,8 +386,11 @@ fn approval_saves_only_this_editions_grant_and_reuses_it_on_relaunch() {
 fn keychain_errors_offer_retry_and_an_unsaved_grant_is_revoked() {
     let t3 = T3::new();
     let vault = Arc::new(Vault::default());
+    let dir = std::env::temp_dir().join(format!("box-unsaved-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let launch = || desktop_with_prefs(DEV, &vault, Prefs::at(dir.join("prefs.json")));
     vault.locked.store(true, Ordering::SeqCst);
-    let mut app = desktop(DEV, &vault);
+    let mut app = launch();
     assert!(app.find("t3").is_none());
     vault.locked.store(false, Ordering::SeqCst);
     click(&mut app, "retry");
@@ -397,11 +400,14 @@ fn keychain_errors_offer_retry_and_an_unsaved_grant_is_revoked() {
     issue(exchange, "unsaved");
     let revoke = t3.request(&mut app, "post /revoke");
     assert_eq!(pairs(&revoke.body)["token"], "unsaved");
+    assert!(launch().find("revocation-warning").is_some());
     revoke.respond(200, "", json!({}));
     wait(&mut app, |app| app.find("retry"));
     assert!(vault.items.lock().unwrap().is_empty());
     assert!(app.find("manage").is_none());
     assert!(app.find("revocation-warning").is_none());
+    assert!(launch().find("revocation-warning").is_none());
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 impl Request {
@@ -518,18 +524,32 @@ fn disconnect_erases_local_access_before_revocation_and_warns_when_offline() {
 fn a_lost_token_response_warns_about_access_but_an_explicit_rejection_does_not() {
     let t3 = T3::new();
     let vault = Arc::new(Vault::default());
-    let mut app = desktop(BOX, &vault);
-    t3.exchange(&mut app, BOX.0)
-        .respond(400, "", json!({"error":"invalid_grant"}));
+    let dir = std::env::temp_dir().join(format!("box-exchange-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("prefs.json");
+    let launch = || desktop_with_prefs(BOX, &vault, Prefs::at(&path));
+    let mut app = launch();
+    let exchange = t3.exchange(&mut app, BOX.0);
+    assert!(launch().find("revocation-warning").is_some());
+    exchange.respond(400, "", json!({"error":"invalid_grant"}));
     wait(&mut app, |app| app.find("continue"));
     assert!(app.find("revocation-warning").is_none());
+    assert!(launch().find("revocation-warning").is_none());
 
-    let mut app = desktop(BOX, &vault);
+    let mut app = launch();
+    std::fs::rename(&path, dir.join("saved")).unwrap();
+    std::fs::create_dir(&path).unwrap();
     drop(t3.exchange(&mut app, BOX.0));
     wait(&mut app, |app| app.find("continue"));
     assert!(app.find("revocation-warning").is_some());
+    assert!(app.find("retry-warning").is_some());
+    std::fs::remove_dir(&path).unwrap();
+    click(&mut app, "retry-warning");
+    assert!(app.find("retry-warning").is_none());
+    assert!(launch().find("revocation-warning").is_some());
     assert!(vault.items.lock().unwrap().is_empty());
     assert!(t3.listener.accept().is_err());
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -562,6 +582,7 @@ fn retry_finishes_pending_disconnect_before_allowing_another_grant() {
     let mut app = desktop_with_prefs(DEV, &vault, Prefs::at(&path));
     issue(t3.exchange(&mut app, DEV.0), "old-grant");
     t3.discover(&mut app, "old-grant").connected();
+    std::fs::rename(&path, dir.join("before")).unwrap();
     std::fs::create_dir(&path).unwrap();
     vault.locked.store(true, Ordering::SeqCst);
     click(&mut app, "manage");
