@@ -1,14 +1,14 @@
-use super::{button, segment, segments, theme::TITLE};
+use super::{button, icons, segment, segments, theme::TITLE};
 use crate::{
     BoxApp,
     activity::{Activity, Connection, Screen, Server, View, entry_key},
 };
-use box_core::activity::{Card, Column, MainThread, State, board, list};
+use box_core::activity::{Card, Column, Inactive, MainThread, State, board, list};
 use rune::{
     Cx, El, FocusGroupAxis, Key, KeyEvent, LiveRegion, LocalTime, Mods, ScrollSpec, Tx, col, el,
-    row, text,
+    icon, row, text,
 };
-use rune_kit::Kit;
+use rune_kit::{Kit, Placement, Popover, TextInput};
 
 const OPEN: &str = "Open in T3 Code";
 const UNAVAILABLE: &str = "Direct link unavailable";
@@ -182,6 +182,83 @@ fn notices(activity: &Activity, k: &Kit) -> Vec<El> {
     notices
 }
 
+pub fn inactive_settings(activity: &Activity, k: &Kit, overlays: &mut Vec<El>) -> El {
+    const LABEL: &str = "Inactive main threads";
+    let setting = &activity.inactive;
+    let trigger = button(k, "inactive", LABEL)
+        .size(32., 32.)
+        .help(LABEL)
+        .child(icon(&icons::SETTINGS, 16.).color(k.c.text_base))
+        .on_press(BoxApp::edit_inactive)
+        .on_unmount(BoxApp::close_inactive);
+    let popover = Popover::new("inactive-settings").trigger(trigger);
+    let Some(choice) = setting.editing else {
+        return popover.build_trigger(k);
+    };
+    let show_for = match setting.filter {
+        Inactive::ShowFor(_) => setting.filter,
+        _ => Inactive::default(),
+    };
+    let option = |key, name, value| {
+        segment(k, key, name, value == choice).grow(1.).on_press(
+            move |app: &mut BoxApp, _: &mut Tx| {
+                app.activity.inactive.editing = Some(value);
+                app.activity.inactive.invalid = false;
+            },
+        )
+    };
+    let choices = segments(k, LABEL)
+        .w_full()
+        .child(option("hide", "Hide", Inactive::Hide))
+        .child(option("show-for", "Show for", show_for))
+        .child(option("always", "Always show", Inactive::AlwaysShow));
+    let error = "Enter a whole number of days starting at 1.";
+    let mut controls = row().w_full().center_y().gap(8.);
+    if choice == show_for {
+        let input = TextInput::new(&setting.days)
+            .width(Some(96.))
+            .text_style(k.ty.body.lh(24.))
+            .label("Days")
+            .invalid(setting.invalid)
+            .description(if setting.invalid { error } else { "" })
+            .on_edit(|app: &mut BoxApp| &mut app.activity.inactive.days)
+            .on_change(|app: &mut BoxApp, _| app.activity.inactive.invalid = false)
+            .on_submit(BoxApp::save_inactive)
+            .build(k);
+        let unit = if setting.days.text == "1" {
+            "day"
+        } else {
+            "days"
+        };
+        controls = controls.child(input).child(
+            text(unit)
+                .font(k.ty.body)
+                .color(k.c.text_base)
+                .a11y_hidden(),
+        );
+    }
+    let controls = controls
+        .child(el().grow(1.))
+        .child(action(k, "save-inactive", "Done", true).on_press(BoxApp::save_inactive));
+    popover
+        .open(true)
+        .placement(Placement::BottomEnd)
+        .width(340.)
+        .surface_fill(k.c.bg_base)
+        .title(LABEL)
+        .close_on_escape(true)
+        .on_close_tx(BoxApp::close_inactive)
+        .child(
+            col()
+                .w_full()
+                .gap(16.)
+                .child(choices)
+                .child(controls)
+                .children(setting.invalid.then(|| alert(k, error))),
+        )
+        .build(k, overlays)
+}
+
 fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxApp>) -> El {
     let c = &k.c;
     let now = cx.unix_ms();
@@ -204,7 +281,10 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
             )
             .child(text(checked).font(k.ty.text_small).color(c.text_muted))
     });
-    let notices = notices(activity, k);
+    let mut notices = notices(activity, k);
+    if activity.inactive.unsaved {
+        notices.push(alert(k, "Box couldn’t save the inactive main thread setting. Your choice applies until you quit Box."));
+    }
     let sources = row()
         .w_full()
         .flex_wrap()
@@ -220,7 +300,7 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
         }))
         .child(el().grow(1.))
         .child(action(k, "manage", "Manage connection", false).on_press(BoxApp::manage_connection));
-    let columns = board(connection.machines(), now);
+    let columns = board(connection.machines(), now, activity.inactive.filter);
     let content = if columns.is_empty() {
         let empty = (!connection.links_unavailable
             && connection.machines().all(|machine| {

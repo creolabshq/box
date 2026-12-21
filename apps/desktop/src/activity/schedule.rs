@@ -5,7 +5,7 @@ use super::{
     oauth::{self, Grant},
 };
 use box_core::activity::{
-    Card, Failure, Link, Machine, MainThread, Status, board, list, next_change,
+    Card, Failure, Inactive, Link, Machine, MainThread, Status, board, list, next_change,
 };
 use rune::{AppHandle, Tx, WakeKey};
 use std::{
@@ -130,13 +130,19 @@ impl Connection {
         self.sources.iter().map(|source| &source.machine)
     }
 
-    pub(super) fn thread(&self, machine: &str, id: &str, now: i64) -> Option<(&str, &MainThread)> {
+    pub(super) fn thread(
+        &self,
+        machine: &str,
+        id: &str,
+        now: i64,
+        inactive: Inactive,
+    ) -> Option<(&str, &MainThread)> {
         let source = self.sources.iter().find(|s| s.id == machine)?;
         let thread = source
             .machine
             .threads(now)
             .iter()
-            .find(|thread| thread.id == id && thread.visible(now))?;
+            .find(|thread| thread.id == id && thread.visible(now, inactive))?;
         Some((&source.machine.name, thread))
     }
 
@@ -153,8 +159,8 @@ impl Connection {
         tx.wake_at_key(TIMER, deadline);
     }
 
-    fn order(&self, view: View, at: i64) -> Vec<Entry> {
-        let columns = board(self.machines(), at);
+    fn order(&self, view: View, at: i64, inactive: Inactive) -> Vec<Entry> {
+        let columns = board(self.machines(), at, inactive);
         let entry = |card: &Card| Entry {
             key: entry_key(card.thread),
             status: card.thread.status,
@@ -170,18 +176,25 @@ impl Connection {
         }
     }
 
-    fn publish(&mut self, view: View, tx: &mut Tx, change: impl FnOnce(&mut Self)) {
+    pub(super) fn publish(
+        &mut self,
+        view: View,
+        inactive: Inactive,
+        tx: &mut Tx,
+        change: impl FnOnce(&mut Self),
+    ) {
         let now = tx.unix_ms();
-        let previous = tx
-            .focus_within("main-threads")
-            .then(|| self.order(view, self.next_change.map_or(now, |at| now.min(at - 1))));
+        let previous = tx.focus_within("main-threads").then(|| {
+            let at = self.next_change.map_or(now, |at| now.min(at - 1));
+            self.order(view, at, inactive)
+        });
         change(self);
         if let Some((machine, id)) = &self.rejected
-            && self.thread(machine, id, now).is_none()
+            && self.thread(machine, id, now, inactive).is_none()
         {
             self.rejected = None;
         }
-        self.next_change = next_change(self.machines(), now);
+        self.next_change = next_change(self.machines(), now, inactive);
         if let Some(at) = self.next_change {
             tx.wake_at_unix_key(CHANGE_TIMER, at);
         } else {
@@ -194,7 +207,7 @@ impl Connection {
                 .iter()
                 .position(|entry| Some(entry.key.as_str()) == tx.focused())
         {
-            let current = self.order(view, now);
+            let current = self.order(view, now, inactive);
             if current.get(..=index) == Some(&order[..=index]) {
                 return;
             }
@@ -209,14 +222,14 @@ impl Connection {
         }
     }
 
-    fn advance(&mut self, now: f64, view: View, tx: &mut Tx) -> bool {
+    fn advance(&mut self, now: f64, view: View, inactive: Inactive, tx: &mut Tx) -> bool {
         let wall = tx.unix_ms();
         if !self.next_change.is_some_and(|at| wall >= at)
             && !self.sources.iter().any(|s| s.timed_out(now))
         {
             return false;
         }
-        self.publish(view, tx, |connection| {
+        self.publish(view, inactive, tx, |connection| {
             for source in &mut connection.sources {
                 source.machine.expire(wall);
                 if !source.machine.link().reachable() {
@@ -281,7 +294,8 @@ impl BoxApp {
             self.end_connection(Removal::Reconnect, tx);
             return true;
         }
-        let changed = connection.advance(now, self.activity.view, tx);
+        let changed =
+            connection.advance(now, self.activity.view, self.activity.inactive.filter, tx);
         let due = now >= connection.next_check;
         if due {
             connection.next_check = now + CHECK_INTERVAL;
@@ -315,13 +329,14 @@ impl BoxApp {
         }
         connection.discovering = false;
         let view = self.activity.view;
-        connection.advance(tx.clock(), view, tx);
+        let inactive = self.activity.inactive.filter;
+        connection.advance(tx.clock(), view, inactive, tx);
         let Ok(discovery) = result else {
-            return connection.publish(view, tx, Connection::unavailable);
+            return connection.publish(view, inactive, tx, Connection::unavailable);
         };
         let now = tx.unix_ms();
         let deadline = tx.clock() + READ_TIMEOUT;
-        connection.publish(view, tx, |connection| {
+        connection.publish(view, inactive, tx, |connection| {
             connection.replace_sources(discovery, now);
             for source in &mut connection.sources {
                 if connection.links_unavailable && source.machine.link() != Link::Local {
@@ -349,7 +364,8 @@ impl BoxApp {
             return;
         };
         let view = self.activity.view;
-        connection.advance(tx.clock(), view, tx);
+        let inactive = self.activity.inactive.filter;
+        connection.advance(tx.clock(), view, inactive, tx);
         let Some(index) = connection.sources.iter().position(|s| {
             s.reading
                 .as_ref()
@@ -363,14 +379,16 @@ impl BoxApp {
         let now = tx.unix_ms();
         match result {
             Err(Error::Unauthorized) => self.end_connection(Removal::Reconnect, tx),
-            Err(Error::ServerUnavailable(failure)) => connection.publish(view, tx, |connection| {
-                connection.unavailable();
-                connection.sources[index].machine.fail(failure);
-            }),
-            Err(Error::Failed(failure)) => connection.publish(view, tx, |connection| {
+            Err(Error::ServerUnavailable(failure)) => {
+                connection.publish(view, inactive, tx, |connection| {
+                    connection.unavailable();
+                    connection.sources[index].machine.fail(failure);
+                })
+            }
+            Err(Error::Failed(failure)) => connection.publish(view, inactive, tx, |connection| {
                 connection.sources[index].fail(failure);
             }),
-            Ok(threads) => connection.publish(view, tx, |connection| {
+            Ok(threads) => connection.publish(view, inactive, tx, |connection| {
                 let source = &mut connection.sources[index];
                 source.reading = None;
                 source.machine.complete(now, threads);

@@ -1,3 +1,4 @@
+mod inactive;
 mod machines;
 mod open;
 mod views;
@@ -728,8 +729,14 @@ fn cards_and_rows_are_reachable_by_keyboard_in_both_appearances_and_widths() {
                 app.frame(0.);
                 app.settle_all();
                 assert_view(&app, view);
-                let refresh = app.find_by_role("button", "Refresh").unwrap();
-                assert!(refresh.rect[0] + refresh.rect[2] <= width);
+                for label in ["Refresh", "Inactive main threads"] {
+                    let button = app.find_by_role("button", label).unwrap();
+                    assert!(
+                        button.rect[0] + button.rect[2] <= width,
+                        "{label} {:?}",
+                        button.rect
+                    );
+                }
                 if view == "Kanban" && width == 460. {
                     assert!(lanes(&app).windows(2).all(|pair| {
                         let ([x1, y1, ..], [x2, y2, ..]) = (pair[0].1, pair[1].1);

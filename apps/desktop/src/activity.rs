@@ -1,5 +1,6 @@
 mod check;
 mod http;
+mod inactive;
 mod launch;
 mod oauth;
 mod schedule;
@@ -7,6 +8,7 @@ mod store;
 
 use crate::{BoxApp, Page};
 use box_core::activity::MainThread;
+use inactive::InactiveThreads;
 pub use launch::Launcher;
 use rune::{AppHandle, Chord, ChordKey, ChordMod, KeyEvent, LiveRegion, Tx, WakeKey, prefs::Prefs};
 use rune_base64::URL_SAFE_NO_PAD;
@@ -102,6 +104,7 @@ pub fn entry_key(thread: &MainThread) -> String {
 
 pub struct Activity {
     pub screen: Screen,
+    pub inactive: InactiveThreads,
     pub view: View,
     pub view_unsaved: bool,
     pub workers: HashSet<String>,
@@ -147,6 +150,7 @@ impl Activity {
     ) -> Self {
         Self {
             screen: Screen::Picker,
+            inactive: InactiveThreads::load(&prefs),
             view: match prefs.get::<String>(VIEW).as_deref() {
                 Some("List") => View::List,
                 _ => View::Kanban,
@@ -409,7 +413,9 @@ impl BoxApp {
         if !connection.direct_link {
             return;
         }
-        let Some((label, thread)) = connection.thread(machine, id, tx.unix_ms()) else {
+        let Some((label, thread)) =
+            connection.thread(machine, id, tx.unix_ms(), self.activity.inactive.filter)
+        else {
             return;
         };
         connection.rejected = if verified && self.activity.launcher.open(&thread.route()) {
