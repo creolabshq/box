@@ -283,6 +283,15 @@ fn block_removal(install: &Installation, t3: &T3) -> (App, Call) {
     (app, mac)
 }
 
+fn retry_cleanup_offline(t3: &T3, app: &mut App) {
+    t3.call(app, TOKEN, "t3_environment_links")
+        .request
+        .respond(503, "", json!({}));
+    wait(app, |app| {
+        app.find("storage-warning").is_none().then_some(())
+    });
+}
+
 #[test]
 fn failed_removal_stays_visible_until_box_can_erase_the_result() {
     let install = Installation::new("erase-retry");
@@ -297,14 +306,28 @@ fn failed_removal_stays_visible_until_box_can_erase_the_result() {
 }
 
 #[test]
-fn reopening_retries_a_failed_removal_before_showing_offline_activity() {
+fn reopening_retries_removal_and_keeps_a_new_check_after_relinking() {
     let install = Installation::new("erase-relaunch");
     let t3 = T3::new();
     drop(block_removal(&install, &t3));
+    let record = restrict(install.results_directory().with_extension("pending"), 0o400);
+    let settings = restrict(install.root.join(DEV.1), 0o500);
     let app = install.launch(DEV, NOW + MINUTE);
     assert_eq!(cards(&app).len(), 1);
     assert!(cards(&app)[0].contains("This Mac"));
     assert!(!install.disk(DEV).contains("Cedar"));
+    assert!(app.find("storage-warning").is_some());
+
+    let mut app = checked(&t3, app);
+    assert!(app.find("storage-warning").is_some());
+    drop((settings, record));
+    click(&mut app, "refresh");
+    retry_cleanup_offline(&t3, &mut app);
+    drop(app);
+
+    let app = install.launch(DEV, NOW + 2 * MINUTE);
+    let cedar = format!("Last known {}. Review the print proof", when(NOW + MINUTE));
+    assert!(cards(&app).iter().any(|card| card.starts_with(&cedar)));
 }
 
 #[test]
@@ -346,12 +369,7 @@ fn a_blocked_cleanup_on_relaunch_keeps_this_mac_and_its_connection_available() {
     assert!(app.find("disconnect").is_some());
     assert!(app.find("storage-warning").is_some());
     click(&mut app, "done");
-    t3.call(&mut app, TOKEN, "t3_environment_links")
-        .request
-        .respond(503, "", json!({}));
-    wait(&mut app, |app| {
-        app.find("storage-warning").is_none().then_some(())
-    });
+    retry_cleanup_offline(&t3, &mut app);
     assert!(!install.disk(DEV).contains("Cedar"));
 }
 

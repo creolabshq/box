@@ -148,6 +148,7 @@ pub struct Connection {
     pub links_unavailable: bool,
     unsaved: HashSet<String>,
     discard: HashSet<String>,
+    cleanup_pending: bool,
     restore: Restore,
     pub storage_warning: Option<&'static str>,
     results: Results,
@@ -175,6 +176,7 @@ impl Connection {
             results,
             unsaved: HashSet::new(),
             discard: HashSet::new(),
+            cleanup_pending: false,
             restore: Restore::Pending,
             storage_warning: None,
         }
@@ -183,6 +185,7 @@ impl Connection {
     fn restore_results(&mut self, saved: Saved, now: i64) {
         self.storage_warning = None;
         self.discard.extend(saved.discard);
+        self.cleanup_pending = saved.cleanup_pending;
         let discovered = !self.sources[0].id.is_empty();
         for (id, machine) in saved.machines {
             if self.unsaved.contains(&id) {
@@ -342,10 +345,10 @@ impl Connection {
             );
             return;
         }
-        if self.unsaved.is_empty() && self.discard.is_empty() {
+        let retrying = self.cleanup_pending || !self.discard.is_empty();
+        if self.unsaved.is_empty() && !retrying {
             return;
         }
-        let retrying = !self.discard.is_empty();
         self.unsaved.retain(|id| {
             let name = self.results.filename(&self.grant, id);
             if let Some(source) = self.sources.iter().find(|s| s.id == *id)
@@ -366,15 +369,15 @@ impl Connection {
             }
             false
         });
-        self.storage_warning = if (retrying || !self.discard.is_empty())
-            && self.results.cleanup(&mut self.discard).is_err()
-        {
+        self.cleanup_pending = (retrying || !self.discard.is_empty())
+            && self.results.cleanup(&mut self.discard).is_err();
+        self.storage_warning = if self.cleanup_pending && !self.discard.is_empty() {
             Some(
                 "Box couldn’t record the cleanup. Removed activity may return if you quit. Allow writes to Application Support and refresh before quitting.",
             )
-        } else if !self.unsaved.is_empty() || !self.discard.is_empty() {
+        } else if self.cleanup_pending || !self.unsaved.is_empty() || !self.discard.is_empty() {
             Some(
-                "Box couldn’t update saved activity on this Mac. Check that Box can write to Application Support.",
+                "Box couldn’t update saved activity on this Mac. Allow writes to Application Support and refresh before quitting.",
             )
         } else {
             None

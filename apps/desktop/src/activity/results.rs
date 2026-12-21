@@ -15,6 +15,7 @@ use std::{
 pub struct Saved {
     pub machines: Vec<(String, Machine)>,
     pub discard: HashSet<String>,
+    pub cleanup_pending: bool,
     pub read_failed: bool,
 }
 
@@ -62,7 +63,7 @@ impl Results {
         };
         let path = dir.with_extension("pending");
         if discard.is_empty() {
-            return missing_ok(fs::remove_file(path));
+            return erase(&path);
         }
         let record = |names: &HashSet<String>| {
             let list = names.iter().cloned().collect::<Vec<_>>().join("\n");
@@ -73,7 +74,7 @@ impl Results {
         check_directory(dir)?;
         discard.retain(|name| erase(&dir.join(name)).is_err());
         if discard.is_empty() {
-            missing_ok(fs::remove_file(path))
+            erase(&path)
         } else if discard.len() < count {
             record(discard)
         } else {
@@ -105,10 +106,13 @@ impl Results {
         let Some(dir) = &self.directory else {
             return Ok(saved);
         };
-        let pending = dir.with_extension("pending");
-        let removed = match fs::read_to_string(&pending) {
+        let removed = match fs::read_to_string(dir.with_extension("pending")) {
+            Ok(names) => {
+                saved.cleanup_pending = true;
+                names
+            }
             Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
-            other => other?,
+            Err(error) => return Err(error),
         };
         for entry in files(dir)? {
             let path = entry.path();
@@ -148,9 +152,6 @@ impl Results {
                 saved.discard.insert(self.filename(grant, id));
                 false
             });
-        }
-        if saved.discard.is_empty() && !removed.is_empty() {
-            saved.read_failed |= missing_ok(fs::remove_file(pending)).is_err();
         }
         Ok(saved)
     }
