@@ -1,5 +1,6 @@
-use std::{cmp::Reverse, collections::HashMap};
+use std::{cmp::Reverse, collections::HashMap, fmt::Write};
 
+pub const SCHEME: &str = "t3code";
 const DAY: i64 = 86_400_000;
 const INACTIVE_FOR: i64 = 7 * DAY;
 const CURRENT_FOR: i64 = 60_000;
@@ -108,6 +109,21 @@ pub struct MainThread {
 }
 
 impl MainThread {
+    pub fn route(&self) -> String {
+        let mut route = format!("{SCHEME}://threads");
+        for id in [&self.machine, &self.id] {
+            route.push('/');
+            for byte in id.bytes() {
+                if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+                    route.push(byte.into());
+                } else {
+                    let _ = write!(route, "%{byte:02X}");
+                }
+            }
+        }
+        route
+    }
+
     pub fn visible(&self, now: i64) -> bool {
         if self.snoozed_until.is_some_and(|until| now < until) {
             return false;
@@ -446,6 +462,40 @@ mod tests {
                 main.visible(NOW),
                 expected,
                 "{status:?} settled {settled} snoozed {snoozed_until:?} updated {updated:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_route_names_its_own_machine_and_thread_with_every_id_in_one_segment() {
+        for (machine, id, route) in [
+            ("this-mac", "trail", "t3code://threads/this-mac/trail"),
+            ("cedar", "trail", "t3code://threads/cedar/trail"),
+            (
+                "AZaz09-._~",
+                "Trail_2.0~beta",
+                "t3code://threads/AZaz09-._~/Trail_2.0~beta",
+            ),
+            (
+                "cedar/../this-mac",
+                "trail?prompt=marker#top",
+                "t3code://threads/cedar%2F..%2Fthis-mac/trail%3Fprompt%3Dmarker%23top",
+            ),
+            (
+                "lab 7:1@host",
+                "a%2Fb&c=d+e",
+                "t3code://threads/lab%207%3A1%40host/a%252Fb%26c%3Dd%2Be",
+            ),
+            (
+                "café",
+                "[x](t3-thread://v2/lab/demo)",
+                "t3code://threads/caf%C3%A9/%5Bx%5D%28t3-thread%3A%2F%2Fv2%2Flab%2Fdemo%29",
+            ),
+        ] {
+            assert_eq!(
+                thread(machine, id, Completed, Some(NOW)).route(),
+                route,
+                "{machine} {id}"
             );
         }
     }
