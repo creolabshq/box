@@ -7,9 +7,15 @@ use std::{
     collections::HashSet,
     fs,
     io::{self, ErrorKind, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
+
+#[derive(Default)]
+pub struct Saved {
+    pub machines: Vec<(String, Machine)>,
+    pub discard: HashSet<String>,
+}
 
 #[derive(Clone)]
 pub struct Results {
@@ -34,25 +40,45 @@ impl Results {
 
     pub fn clear(&self) -> io::Result<()> {
         if let Some(dir) = &self.directory {
+            let mut failure = None;
             for entry in files(dir)? {
-                fs::remove_file(entry.path())?;
+                if let Err(error) = erase(&entry.path()) {
+                    failure = Some(error);
+                }
+            }
+            if let Some(error) = failure {
+                return Err(error);
             }
             missing_ok(fs::remove_file(dir.with_extension("pending")))?;
         }
         Ok(())
     }
 
-    pub fn record_failures(&self, grant: &Grant, unsaved: &HashSet<String>) -> io::Result<()> {
+    pub fn cleanup(&self, discard: &mut HashSet<String>) {
+        if let Some(dir) = &self.directory
+            && check_directory(dir).is_ok()
+        {
+            discard.retain(|name| erase(&dir.join(name)).is_err());
+        }
+    }
+
+    pub fn record_failures(
+        &self,
+        grant: &Grant,
+        unsaved: &HashSet<String>,
+        discard: &HashSet<String>,
+    ) -> io::Result<()> {
         let Some(dir) = &self.directory else {
             return Ok(());
         };
         let path = dir.with_extension("pending");
-        if unsaved.is_empty() {
+        if unsaved.is_empty() && discard.is_empty() {
             return missing_ok(fs::remove_file(path));
         }
         let names = unsaved
             .iter()
             .map(|id| self.filename(grant, id))
+            .chain(discard.iter().cloned())
             .collect::<Vec<_>>();
         replace(&path, names.join("\n").as_bytes())
     }
@@ -60,7 +86,7 @@ impl Results {
     pub fn remove(&self, grant: &Grant, id: &str) -> io::Result<()> {
         if let Some(dir) = &self.directory {
             check_directory(dir)?;
-            missing_ok(fs::remove_file(dir.join(self.filename(grant, id))))?;
+            erase(&dir.join(self.filename(grant, id)))?;
         }
         Ok(())
     }
@@ -87,8 +113,8 @@ impl Results {
         replace(&path, &bytes)
     }
 
-    pub fn load(&self, grant: &Grant, now: i64) -> io::Result<Vec<(String, Machine)>> {
-        let mut saved = Vec::new();
+    pub fn load(&self, grant: &Grant, now: i64) -> io::Result<Saved> {
+        let mut saved = Saved::default();
         let Some(dir) = &self.directory else {
             return Ok(saved);
         };
@@ -110,12 +136,16 @@ impl Results {
                 && path == dir.join(self.filename(grant, id))
                 && let Some(machine) = decode(&record, id, now)
             {
-                saved.push((id.to_owned(), machine));
+                saved.machines.push((id.to_owned(), machine));
             } else {
-                fs::remove_file(path)?;
+                saved
+                    .discard
+                    .insert(entry.file_name().to_string_lossy().into_owned());
             }
         }
-        missing_ok(fs::remove_file(pending))?;
+        if saved.discard.is_empty() {
+            missing_ok(fs::remove_file(pending))?;
+        }
         Ok(saved)
     }
 }
@@ -150,6 +180,22 @@ fn missing_ok(result: io::Result<()>) -> io::Result<()> {
     result.or_else(|error| match error.kind() {
         ErrorKind::NotFound => Ok(()),
         _ => Err(error),
+    })
+}
+
+fn erase(path: &Path) -> io::Result<()> {
+    missing_ok(fs::remove_file(path)).inspect_err(|_| {
+        if let Ok(metadata) = path.symlink_metadata()
+            && metadata.is_file()
+            && metadata.nlink() == 1
+            && let Ok(file) = fs::File::options().write(true).open(path)
+            && let Ok(opened) = file.metadata()
+            && opened.ino() == metadata.ino()
+            && opened.dev() == metadata.dev()
+            && opened.nlink() == 1
+        {
+            let _ = file.set_len(0);
+        }
     })
 }
 

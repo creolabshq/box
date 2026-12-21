@@ -1,5 +1,5 @@
 use super::*;
-use std::{fs, path::PathBuf};
+use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
 
 pub(super) struct Installation {
     root: PathBuf,
@@ -53,6 +53,18 @@ impl Installation {
             .read(DEV.1)
             .unwrap()
             .map(|data| String::from_utf8(data).unwrap())
+    }
+
+    fn results_directory(&self) -> PathBuf {
+        fs::read_dir(self.root.join(DEV.1))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|path| path.is_dir())
+            .unwrap()
+    }
+
+    fn set_results_mode(&self, mode: u32) {
+        fs::set_permissions(self.results_directory(), fs::Permissions::from_mode(mode)).unwrap();
     }
 }
 
@@ -234,21 +246,18 @@ fn saved_results_cannot_move_to_another_server_or_grant() {
 }
 
 fn block_removal(install: &Installation, t3: &T3) -> (App, Call) {
-    use std::os::unix::fs::PermissionsExt;
-
     let mut app = checked(t3, install.connect(t3));
-    let dir = fs::read_dir(install.root.join(DEV.1))
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .find(|path| path.is_dir())
-        .unwrap();
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+    for file in fs::read_dir(install.results_directory()).unwrap() {
+        fs::set_permissions(file.unwrap().path(), fs::Permissions::from_mode(0o400)).unwrap();
+    }
+    install.set_results_mode(0o500);
     click(&mut app, "refresh");
     t3.links(&mut app, TOKEN);
     let mac = t3.call(&mut app, TOKEN, "t3_project_list");
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    install.set_results_mode(0o700);
     assert_eq!(cards(&app).len(), 1);
     assert!(app.find("storage-warning").is_some());
+    assert!(install.disk(DEV).contains("Cedar"));
     (app, mac)
 }
 
@@ -273,5 +282,54 @@ fn reopening_retries_a_failed_removal_before_showing_offline_activity() {
     let app = install.launch(DEV, NOW + MINUTE);
     assert_eq!(cards(&app).len(), 1);
     assert!(cards(&app)[0].contains("This Mac"));
+    assert!(!install.disk(DEV).contains("Cedar"));
+}
+
+#[test]
+fn a_read_only_directory_cannot_restore_removed_titles_after_quit() {
+    let install = Installation::new("erase-parent");
+    let t3 = T3::new();
+    let mut app = checked(&t3, install.connect(&t3));
+    let parent = install.root.join(DEV.1);
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o500)).unwrap();
+    install.set_results_mode(0o500);
+    click(&mut app, "refresh");
+    t3.links(&mut app, TOKEN);
+    let _mac = t3.call(&mut app, TOKEN, "t3_project_list");
+    let warning = app.elements().iter().any(|e| {
+        e.accessible_name
+            .as_ref()
+            .is_some_and(|name| name.contains("Removed activity may return"))
+    });
+    drop(app);
+    install.set_results_mode(0o700);
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(warning);
+    assert!(!install.disk(DEV).contains("Cedar"));
+    let app = install.launch(DEV, NOW + MINUTE);
+    assert_eq!(cards(&app).len(), 1);
+    assert!(cards(&app)[0].contains("This Mac"));
+}
+
+#[test]
+fn a_blocked_cleanup_on_relaunch_keeps_this_mac_and_its_connection_available() {
+    let install = Installation::new("blocked-expiry");
+    let t3 = T3::new();
+    drop(checked(&t3, install.connect(&t3)));
+    install.set_results_mode(0o500);
+    let mut app = install.launch(DEV, NOW + DAY);
+    install.set_results_mode(0o700);
+    assert_eq!(cards(&app).len(), 1);
+    assert!(cards(&app)[0].contains("This Mac"));
+    assert!(app.find("storage-warning").is_some());
+    click(&mut app, "manage");
+    assert!(app.find("disconnect").is_some());
+    click(&mut app, "done");
+    t3.call(&mut app, TOKEN, "t3_environment_links")
+        .request
+        .respond(503, "", json!({}));
+    wait(&mut app, |app| {
+        app.find("storage-warning").is_none().then_some(())
+    });
     assert!(!install.disk(DEV).contains("Cedar"));
 }

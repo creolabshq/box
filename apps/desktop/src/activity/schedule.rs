@@ -1,5 +1,5 @@
 use super::{
-    BoxApp, Removal, Results, Screen, TIMER, View,
+    BoxApp, Removal, Results, Saved, Screen, TIMER, View,
     check::{self, Discovery, Error, Links, Target},
     entry_key, machine_prefix,
     oauth::{self, Grant},
@@ -120,7 +120,8 @@ pub struct Connection {
     pub rejected: Option<(String, String)>,
     pub links_unavailable: bool,
     unsaved: HashSet<String>,
-    pub storage_error: bool,
+    discard: HashSet<String>,
+    pub storage_warning: Option<&'static str>,
     results: Results,
     expires: f64,
     next_check: f64,
@@ -130,14 +131,9 @@ pub struct Connection {
 }
 
 impl Connection {
-    pub(super) fn new(
-        grant: Grant,
-        results: Results,
-        saved: Vec<(String, Machine)>,
-        now: f64,
-    ) -> Self {
+    pub(super) fn new(grant: Grant, results: Results, saved: Saved, now: f64) -> Self {
         let mut sources = vec![Source::new(Target::local(""))];
-        for (id, machine) in saved {
+        for (id, machine) in saved.machines {
             let source = Source {
                 id,
                 machine,
@@ -163,7 +159,8 @@ impl Connection {
             sources,
             results,
             unsaved: HashSet::new(),
-            storage_error: false,
+            discard: saved.discard,
+            storage_warning: None,
         }
     }
 
@@ -267,6 +264,10 @@ impl Connection {
     }
 
     fn save_changes(&mut self, now: i64) {
+        let retrying = !self.discard.is_empty() || self.storage_warning.is_some();
+        if !self.discard.is_empty() {
+            self.results.cleanup(&mut self.discard);
+        }
         self.unsaved.retain(|id| {
             let source = self
                 .sources
@@ -282,12 +283,20 @@ impl Connection {
             }
             .is_err()
         });
-        if self.storage_error || !self.unsaved.is_empty() {
-            self.storage_error = self
-                .results
-                .record_failures(&self.grant, &self.unsaved)
-                .is_err()
-                || !self.unsaved.is_empty();
+        if retrying || !self.unsaved.is_empty() {
+            self.storage_warning = match self.results.record_failures(
+                &self.grant,
+                &self.unsaved,
+                &self.discard,
+            ) {
+                Err(_) => Some(
+                    "Box couldn’t update saved activity or record the cleanup. Removed activity may return if you quit. Allow writes to Application Support and refresh before quitting.",
+                ),
+                Ok(()) if !self.unsaved.is_empty() || !self.discard.is_empty() => Some(
+                    "Box couldn’t update saved activity on this Mac. Check that Box can write to Application Support.",
+                ),
+                Ok(()) => None,
+            };
         }
     }
 

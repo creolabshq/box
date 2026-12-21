@@ -8,10 +8,10 @@ mod schedule;
 mod store;
 
 use crate::{BoxApp, Page};
-use box_core::activity::{Machine, MainThread};
+use box_core::activity::MainThread;
 use inactive::InactiveThreads;
 pub use launch::Launcher;
-use results::Results;
+use results::{Results, Saved};
 use rune::{AppHandle, Chord, ChordKey, ChordMod, KeyEvent, LiveRegion, Tx, WakeKey, prefs::Prefs};
 use rune_base64::URL_SAFE_NO_PAD;
 use rune_http::{Scheme, Url};
@@ -298,13 +298,13 @@ impl BoxApp {
                 let result = store.load(pending, now);
                 let saved = match &result {
                     Ok(Access::Active(grant)) => results.load(grant, now),
-                    Ok(_) if pending.is_none() => results.clear().map(|_| vec![]),
-                    _ => Ok(vec![]),
+                    Ok(_) if pending.is_none() => results.clear().map(|_| Saved::default()),
+                    _ => Ok(Saved::default()),
                 };
                 let handler = saved
                     .as_ref()
                     .ok()
-                    .filter(|s| !s.is_empty())
+                    .filter(|s| !s.machines.is_empty())
                     .and_then(|_| launcher.handler());
                 (result, saved, handler)
             },
@@ -336,7 +336,7 @@ impl BoxApp {
         }
     }
 
-    fn restored(&mut self, result: Result<Access, ()>, saved: Vec<(String, Machine)>, tx: &mut Tx) {
+    fn restored(&mut self, result: Result<Access, ()>, saved: Saved, tx: &mut Tx) {
         self.activity.error = None;
         self.activity.reconnect = matches!(result, Ok(Access::Reconnect(_)));
         match result {
@@ -585,7 +585,9 @@ impl BoxApp {
         );
         self.activity.finish_grant_request(confirmed);
         match result {
-            Redemption::Saved(grant) => self.restored(Ok(Access::Active(grant)), vec![], tx),
+            Redemption::Saved(grant) => {
+                self.restored(Ok(Access::Active(grant)), Saved::default(), tx)
+            }
             Redemption::Unsaved { .. } => self.show_activity(Screen::Locked, tx),
             Redemption::Unconfirmed | Redemption::Rejected => {
                 self.stop_approval(Some(UNAVAILABLE), tx)
