@@ -1,33 +1,21 @@
 use super::{button, theme::TITLE};
 use crate::{
     BoxApp,
-    activity::{Activity, Screen, Server},
+    activity::{Activity, Connection, Screen, Server},
 };
-use rune::{El, LiveRegion, ScrollSpec, Tx, col, text};
+use box_core::activity::{Card, Column, MainThread, State, board, next_change};
+use rune::{
+    Cx, El, FocusGroupAxis, Key, KeyEvent, LiveRegion, LocalTime, Mods, ScrollSpec, Tx, col, el,
+    row, text,
+};
 use rune_kit::Kit;
 
-pub fn page(activity: &Activity, k: &Kit) -> El {
+const MACHINE: &str = "This Mac";
+
+pub fn page(activity: &Activity, k: &Kit, cx: &Cx<BoxApp>) -> El {
     let c = &k.c;
     let heading = |title: &str| text(title).font(TITLE).color(c.text_base);
-    let paragraph = |body: &str| {
-        text(body)
-            .w_full()
-            .wrap()
-            .font(k.ty.body)
-            .color(c.text_base)
-    };
-    let action = |key, label: &'static str, primary| {
-        let (bg, fg) = if primary {
-            (c.bg_accent, c.submit_fg)
-        } else {
-            (c.bg_button_neutral, c.text_base)
-        };
-        button(k, key, label)
-            .px(16.)
-            .h(36.)
-            .fill(bg)
-            .child(text(label).font(k.ty.body_medium).color(fg).a11y_hidden())
-    };
+    let paragraph = |body: &str| paragraph(k, body);
     let address = |server: &Server| {
         text(server.address())
             .w_full()
@@ -35,11 +23,11 @@ pub fn page(activity: &Activity, k: &Kit) -> El {
             .font(k.ty.mono)
             .color(c.text_base)
     };
-    let alert = |message: &str| {
-        paragraph(message)
-            .color(c.danger.fg)
-            .live_region(LiveRegion::Assertive)
-    };
+    if let Screen::Connected(connection) = &activity.screen
+        && !connection.manage
+    {
+        return overview(activity, connection, k, cx);
+    }
     let body = col()
         .w_full()
         .max_w(560.)
@@ -48,22 +36,10 @@ pub fn page(activity: &Activity, k: &Kit) -> El {
         .py(28.)
         .gap(14.)
         .items_start()
-        .children(activity.unconfirmed.then(|| {
-            alert(&format!(
-                "An earlier approval may still be valid. On the T3 Code server you approved, revoke the matching {} entry under Settings → Sharing & access.",
-                activity.name()
-            )).key("revocation-warning")
-        }))
-        .children(activity.unconfirmed.then(|| {
-            action("dismiss-revocation", "Dismiss warning", false).on_press(BoxApp::dismiss_revocation)
-        }))
-        .children(activity.warning_error.map(alert))
-        .children(activity.warning_error.map(|_| {
-            action("retry-warning", "Retry saving settings", false).on_press(BoxApp::retry_warning)
-        }));
+        .children(notices(activity, k));
     let body = match &activity.screen {
         Screen::Picker => body.child(heading("Choose a connection")).child(
-            action("t3", "T3 Code", false).on_press(|app: &mut BoxApp, tx: &mut Tx| {
+            action(k, "t3", "T3 Code", false).on_press(|app: &mut BoxApp, tx: &mut Tx| {
                 app.activity.screen = Screen::Form;
                 tx.focus("paste-mcp", tx.focus_visible());
             }),
@@ -74,7 +50,7 @@ pub fn page(activity: &Activity, k: &Kit) -> El {
             } else {
                 "Connect to T3 Code"
             };
-            let paste = action("paste-mcp", "Paste MCP URL", false)
+            let paste = action(k, "paste-mcp", "Paste MCP URL", false)
                 .on_press(|_: &mut BoxApp, tx: &mut Tx| Activity::paste(tx));
             let body = body
                 .child(heading(title))
@@ -82,7 +58,7 @@ pub fn page(activity: &Activity, k: &Kit) -> El {
                     "Copy this Mac’s MCP URL from T3 Code → Settings → Sharing & access.",
                 ))
                 .child(paste)
-                .children(activity.error.map(alert))
+                .children(activity.error.map(|error| alert(k, error)))
                 .children(activity.server.as_ref().map(|server| {
                     col()
                         .w_full()
@@ -103,7 +79,7 @@ pub fn page(activity: &Activity, k: &Kit) -> El {
                     "Access lasts up to 30 days. Disconnect in Box or revoke access in T3 Code under Settings → Sharing & access."
                 ))
                 .children(activity.server.as_ref().map(|_| {
-                    action("continue", "Continue in T3 Code", true).on_press(BoxApp::authorize)
+                    action(k, "continue", "Continue in T3 Code", true).on_press(BoxApp::authorize)
                 }))
         }
         Screen::Waiting(_) => body
@@ -111,42 +87,24 @@ pub fn page(activity: &Activity, k: &Kit) -> El {
             .child(paragraph(
                 "Choose a permission level and approve access in your browser.",
             ))
-            .child(action("cancel", "Cancel", false).on_press(BoxApp::cancel_approval)),
+            .child(action(k, "cancel", "Cancel", false).on_press(BoxApp::cancel_approval)),
         Screen::Busy => body.child(paragraph("Checking access…")),
         Screen::CleanupFailed => body
             .child(heading("Couldn’t finish removing access"))
-            .child(alert("Unlock Keychain and make sure Box can save settings. Retry before quitting or the saved connection may return.").key("cleanup-warning"))
-            .child(action("retry", "Retry", true).on_press(BoxApp::restore_connection)),
+            .child(alert(k, "Unlock Keychain and make sure Box can save settings. Retry before quitting or the saved connection may return.").key("cleanup-warning"))
+            .child(action(k, "retry", "Retry", true).on_press(BoxApp::restore_connection)),
         Screen::Locked => body
             .child(heading("Keychain unavailable"))
             .child(paragraph(
                 "Unlock or set up your local Keychain, then try again.",
             ))
-            .child(action("retry", "Retry", true).on_press(BoxApp::restore_connection)),
-        Screen::Connected(connection) => {
-            let grant = &connection.grant;
-            let title = if connection.manage {
-                "Manage connection"
-            } else {
-                "Connected to T3 Code"
-            };
-            let body =
-                body.child(heading(title))
-                    .children(connection.offline.then(|| {
-                        paragraph("Can’t reach T3 Code. Box will try again.").key("offline")
-                    }))
-                    .child(address(&grant.server))
-                    .child(paragraph(&grant.expiry()));
-            if connection.manage {
-                body.child(action("disconnect", "Disconnect", false).on_press(BoxApp::disconnect))
-                    .child(action("done", "Done", true).on_press(BoxApp::manage_connection))
-            } else {
-                body.child(
-                    action("manage", "Manage connection", false)
-                        .on_press(BoxApp::manage_connection),
-                )
-            }
-        }
+            .child(action(k, "retry", "Retry", true).on_press(BoxApp::restore_connection)),
+        Screen::Connected(connection) => body
+            .child(heading("Manage connection"))
+            .child(address(&connection.grant.server))
+            .child(paragraph(&connection.grant.expiry()))
+            .child(action(k, "disconnect", "Disconnect", false).on_press(BoxApp::disconnect))
+            .child(action(k, "done", "Done", true).on_press(BoxApp::manage_connection)),
     };
     col()
         .key("activity-page")
@@ -155,4 +113,272 @@ pub fn page(activity: &Activity, k: &Kit) -> El {
         .w_full()
         .scroll(ScrollSpec::default())
         .child(body)
+}
+
+fn paragraph(k: &Kit, body: &str) -> El {
+    text(body)
+        .w_full()
+        .wrap()
+        .font(k.ty.body)
+        .color(k.c.text_base)
+}
+
+fn alert(k: &Kit, message: &str) -> El {
+    paragraph(k, message)
+        .color(k.c.danger.fg)
+        .live_region(LiveRegion::Assertive)
+}
+
+fn action(k: &Kit, key: &'static str, label: &'static str, primary: bool) -> El {
+    let c = &k.c;
+    let (bg, fg) = if primary {
+        (c.bg_accent, c.submit_fg)
+    } else {
+        (c.bg_button_neutral, c.text_base)
+    };
+    button(k, key, label)
+        .px(16.)
+        .h(36.)
+        .fill(bg)
+        .child(text(label).font(k.ty.body_medium).color(fg).a11y_hidden())
+}
+
+fn notices(activity: &Activity, k: &Kit) -> Vec<El> {
+    let mut notices = Vec::new();
+    if activity.unconfirmed {
+        notices.push(alert(k, &format!(
+            "An earlier approval may still be valid. On the T3 Code server you approved, revoke the matching {} entry under Settings → Sharing & access.",
+            activity.name()
+        )).key("revocation-warning"));
+        notices.push(
+            action(k, "dismiss-revocation", "Dismiss warning", false)
+                .on_press(BoxApp::dismiss_revocation),
+        );
+    }
+    if let Some(error) = activity.warning_error {
+        notices.push(alert(k, error));
+        notices.push(
+            action(k, "retry-warning", "Retry saving settings", false)
+                .on_press(BoxApp::retry_warning),
+        );
+    }
+    notices
+}
+
+fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxApp>) -> El {
+    let c = &k.c;
+    let now = cx.unix_ms();
+    let machines = [&connection.this_mac];
+    if let Some(at) = next_change(machines, now) {
+        cx.wake_at_unix(at);
+    }
+    let state = connection.this_mac.state(now);
+    let checked = match state {
+        State::Loading => "Loading".to_owned(),
+        State::Incomplete => "Incomplete".to_owned(),
+        State::Unavailable => "Unavailable".to_owned(),
+        State::Checked(at) => format!("Checked {}", when(at)),
+        State::LastKnown(at) => format!("Last known {}", when(at)),
+    };
+    let notices = notices(activity, k);
+    let sources = row()
+        .w_full()
+        .flex_wrap()
+        .px(16.)
+        .py(10.)
+        .gap(12.)
+        .center_y()
+        .child(text(MACHINE).font(k.ty.body_medium).color(c.text_base))
+        .child(text(checked).font(k.ty.text_small).color(c.text_muted))
+        .child(el().grow(1.))
+        .child(action(k, "manage", "Manage connection", false).on_press(BoxApp::manage_connection));
+    let columns = board(machines, now);
+    let content = if columns.is_empty() {
+        let empty = matches!(state, State::Checked(_)).then(|| {
+            text("No matching activity")
+                .font(k.ty.body)
+                .color(c.text_muted)
+        });
+        col().w_full().padding(16.).children(empty)
+    } else {
+        el().w_full()
+            .auto_fit_columns(184.)
+            .gap(10.)
+            .padding(14.)
+            .role("group")
+            .label("Main threads")
+            .focus_group()
+            .focus_group_axis(FocusGroupAxis::Vertical)
+            .focus_group_wrap(false)
+            .focus_group_memory(true)
+            .on_key(across_columns)
+            .children(columns.iter().map(|column| lane(column, k)))
+    };
+    col()
+        .key("activity-page")
+        .grow(1.)
+        .min_h(0.)
+        .w_full()
+        .children((!notices.is_empty()).then(|| {
+            col()
+                .w_full()
+                .px(16.)
+                .pt(12.)
+                .gap(10.)
+                .items_start()
+                .children(notices)
+        }))
+        .child(sources)
+        .child(el().h(1.).w_full().fill(c.border_muted))
+        .child(
+            col()
+                .grow(1.)
+                .min_h(0.)
+                .w_full()
+                .scroll(ScrollSpec::default())
+                .child(content),
+        )
+}
+
+fn lane(column: &Column, k: &Kit) -> El {
+    let c = &k.c;
+    let status = column.status.label();
+    let current = column.current;
+    let heading = row()
+        .w_full()
+        .pt(12.)
+        .pb(1.)
+        .px(3.)
+        .gap(6.)
+        .center_y()
+        .child(text(status).font(TITLE).color(c.text_base))
+        .child(el().grow(1.))
+        .child(
+            text(current.to_string())
+                .font(k.ty.small_medium)
+                .color(c.text_muted),
+        )
+        .a11y_hidden();
+    let mut lane = col()
+        .role("group")
+        .label(format!("{status}, {current} current"))
+        .w_full()
+        .px(8.)
+        .pb(8.)
+        .gap(8.)
+        .radius(k.radius.lg)
+        .fill(c.bg_button_neutral)
+        .child(heading);
+    let mut divided = false;
+    for entry in &column.cards {
+        if entry.last_known.is_some() && !divided {
+            divided = true;
+            lane = lane.child(
+                text("Last known")
+                    .px(3.)
+                    .pt(6.)
+                    .font(k.ty.small_medium)
+                    .color(c.text_muted),
+            );
+        }
+        lane = lane.child(card(entry, k));
+    }
+    lane
+}
+
+fn card(card: &Card, k: &Kit) -> El {
+    let c = &k.c;
+    let thread = card.thread;
+    let project = thread.project.as_deref().unwrap_or("Unknown project");
+    let activity = thread.updated.map_or("Unknown".to_owned(), when);
+    let mut name = Vec::new();
+    name.extend(card.last_known.map(|at| format!("Last known {}", when(at))));
+    name.push(thread.title.clone());
+    name.push(thread.status.label().to_owned());
+    name.extend(thread.wait.map(|wait| wait.label().to_owned()));
+    name.push(format!("{project}, {MACHINE}"));
+    name.push(format!("Last activity {activity}"));
+    let small = |value: &str| text(value).font(k.ty.small).color(c.text_muted);
+    let content = col()
+        .w_full()
+        .gap(4.)
+        .child(small(project).wrap_anywhere().w_full())
+        .child(
+            text(&thread.title)
+                .w_full()
+                .wrap_anywhere()
+                .font(k.ty.body_medium)
+                .color(c.text_base),
+        )
+        .children(thread.wait.map(|wait| small(wait.label())))
+        .child(
+            row()
+                .w_full()
+                .gap(8.)
+                .child(small(MACHINE))
+                .child(el().grow(1.))
+                .child(small(&activity)),
+        )
+        .a11y_hidden();
+    let entry = col()
+        .key(key(thread))
+        .label(name.join(". "))
+        .focusable(true)
+        .tab_always(true)
+        .no_window_drag()
+        .w_full()
+        .padding(12.)
+        .radius(k.radius.md)
+        .border(1., c.border_muted)
+        .fill(if card.last_known.is_some() {
+            c.page
+        } else {
+            c.bg_base
+        })
+        .child(content);
+    k.focus_ring(entry, super::theme::FOCUS.width, super::theme::FOCUS.offset)
+}
+
+fn key(thread: &MainThread) -> String {
+    let hex = |id: &str| id.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+    format!("thread-{}-{}", hex(&thread.machine), hex(&thread.id))
+}
+
+fn when(at: i64) -> String {
+    let t = LocalTime::at(at);
+    format!(
+        "{}-{:02}-{:02} {:02}:{:02}",
+        t.year, t.month, t.day, t.hour, t.minute
+    )
+}
+
+fn across_columns(app: &mut BoxApp, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let side = match event.key {
+        Key::Left => -1,
+        Key::Right => 1,
+        _ => return false,
+    };
+    let (Screen::Connected(connection), Some(focused), Mods::NONE) =
+        (&app.activity.screen, tx.focused(), event.mods)
+    else {
+        return false;
+    };
+    let columns = board([&connection.this_mac], tx.unix_ms());
+    let Some((index, place)) = columns.iter().enumerate().find_map(|(index, column)| {
+        let place = column
+            .cards
+            .iter()
+            .position(|card| key(card.thread) == focused)?;
+        Some((index, place))
+    }) else {
+        return false;
+    };
+    if let Some(next) = index
+        .checked_add_signed(side)
+        .and_then(|index| columns.get(index))
+    {
+        let target = next.cards[place.min(next.cards.len() - 1)].thread;
+        tx.focus(key(target), true);
+    }
+    true
 }

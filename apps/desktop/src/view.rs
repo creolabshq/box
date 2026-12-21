@@ -86,7 +86,7 @@ pub fn window(app: &BoxApp, cx: &mut Cx<BoxApp>) -> El {
     let content = match app.page {
         Page::Home => home(app, k).key("home-page"),
         Page::Base64 => editor(app, k).key("editor"),
-        Page::Activity => activity::page(&app.activity, k),
+        Page::Activity => activity::page(&app.activity, k, cx),
     };
     let mut window = row()
         .key("window")
@@ -325,6 +325,17 @@ fn header(app: &BoxApp, k: &Kit, compact: bool, docked: bool, inset: f32) -> El 
         }))
         .child(text(title).font(TITLE).color(c.text_base))
         .child(el().grow(1.));
+    if app.page == Page::Activity
+        && matches!(&app.activity.screen, crate::activity::Screen::Connected(connection) if !connection.manage)
+    {
+        return bar.child(
+            button(k, "refresh", "Refresh")
+                .size(32., 32.)
+                .help("Refresh")
+                .child(icon(&icons::REFRESH, 16.).color(c.text_base))
+                .on_press(BoxApp::refresh),
+        );
+    }
     if app.page != Page::Base64 {
         return bar;
     }

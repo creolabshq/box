@@ -1,0 +1,610 @@
+use std::{cmp::Reverse, collections::HashMap};
+
+const DAY: i64 = 86_400_000;
+const INACTIVE_FOR: i64 = 7 * DAY;
+const CURRENT_FOR: i64 = 60_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Status {
+    AwaitingResponse,
+    InProgress,
+    Waiting,
+    Failed,
+    Interrupted,
+    Completed,
+    Cancelled,
+    RolledBack,
+    Idle,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wait {
+    OtherAgent,
+    Unknown,
+}
+
+impl Status {
+    pub fn of(
+        waiting_for_input: Option<bool>,
+        blocked_on_thread_wait: Option<bool>,
+        status: Option<&str>,
+    ) -> (Self, Option<Wait>) {
+        if waiting_for_input == Some(true) {
+            return (Self::AwaitingResponse, None);
+        }
+        if blocked_on_thread_wait == Some(true) {
+            return (Self::Waiting, Some(Wait::OtherAgent));
+        }
+        let status = match status {
+            Some("waiting") => return (Self::Waiting, Some(Wait::Unknown)),
+            Some("queued" | "preparing" | "starting" | "running") => Self::InProgress,
+            Some("failed") => Self::Failed,
+            Some("interrupted") => Self::Interrupted,
+            Some("completed") => Self::Completed,
+            Some("cancelled") => Self::Cancelled,
+            Some("rolled_back") => Self::RolledBack,
+            Some("idle") => Self::Idle,
+            _ => Self::Unknown,
+        };
+        (status, None)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AwaitingResponse => "Awaiting response",
+            Self::InProgress => "In progress",
+            Self::Waiting => "Waiting",
+            Self::Failed => "Failed",
+            Self::Interrupted => "Interrupted",
+            Self::Completed => "Completed",
+            Self::Cancelled => "Cancelled",
+            Self::RolledBack => "Rolled back",
+            Self::Idle => "Idle",
+            Self::Unknown => "Unknown",
+        }
+    }
+
+    fn active(self) -> bool {
+        matches!(
+            self,
+            Self::AwaitingResponse | Self::InProgress | Self::Waiting
+        )
+    }
+}
+
+impl Wait {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::OtherAgent => "Waiting for another agent",
+            Self::Unknown => "Reason unknown",
+        }
+    }
+}
+
+pub fn subagent(relationship_to_parent: Option<&str>, delegated: bool, provider_run: bool) -> bool {
+    relationship_to_parent == Some("subagent") || delegated || provider_run
+}
+
+pub fn snooze(snoozed: Option<bool>, until: Option<i64>) -> Option<i64> {
+    match (snoozed, until) {
+        (Some(false), _) | (None, None) => None,
+        (_, Some(until)) => Some(until),
+        (Some(true), None) => Some(i64::MAX),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MainThread {
+    pub machine: String,
+    pub id: String,
+    pub title: String,
+    pub project: Option<String>,
+    pub status: Status,
+    pub wait: Option<Wait>,
+    pub settled: bool,
+    pub snoozed_until: Option<i64>,
+    pub updated: Option<i64>,
+}
+
+impl MainThread {
+    pub fn visible(&self, now: i64) -> bool {
+        if self.snoozed_until.is_some_and(|until| now < until) {
+            return false;
+        }
+        self.status.active()
+            || !self.settled
+                && self
+                    .updated
+                    .is_none_or(|updated| now - updated < INACTIVE_FOR)
+    }
+
+    fn changes(&self) -> impl Iterator<Item = i64> {
+        let ages = !self.status.active() && !self.settled;
+        let leaves = self
+            .updated
+            .filter(|_| ages)
+            .map(|updated| updated + INACTIVE_FOR);
+        [self.snoozed_until.filter(|&until| until < i64::MAX), leaves]
+            .into_iter()
+            .flatten()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Failure {
+    Incomplete,
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Loading,
+    Incomplete,
+    Unavailable,
+    Checked(i64),
+    LastKnown(i64),
+}
+
+#[derive(Default)]
+pub struct Machine {
+    result: Option<(i64, Vec<MainThread>)>,
+    failure: Option<Failure>,
+}
+
+impl Machine {
+    pub fn complete(&mut self, at: i64, threads: impl IntoIterator<Item = MainThread>) {
+        let mut kept: HashMap<(String, String), MainThread> = HashMap::new();
+        for thread in threads {
+            let key = (thread.machine.clone(), thread.id.clone());
+            if kept
+                .get(&key)
+                .is_none_or(|other| other.updated < thread.updated)
+            {
+                kept.insert(key, thread);
+            }
+        }
+        self.result = Some((at, kept.into_values().collect()));
+        self.failure = None;
+    }
+
+    pub fn fail(&mut self, failure: Failure) {
+        self.failure = Some(failure);
+    }
+
+    pub fn state(&self, now: i64) -> State {
+        match (&self.result, self.failure) {
+            (None, None) => State::Loading,
+            (None, Some(Failure::Incomplete)) => State::Incomplete,
+            (None, Some(Failure::Unavailable)) => State::Unavailable,
+            (Some((at, _)), None) if now - at < CURRENT_FOR => State::Checked(*at),
+            (Some((at, _)), _) => State::LastKnown(*at),
+        }
+    }
+
+    pub fn threads(&self) -> &[MainThread] {
+        self.result.as_ref().map_or(&[], |(_, threads)| threads)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Card<'a> {
+    pub thread: &'a MainThread,
+    pub last_known: Option<i64>,
+}
+
+pub struct Column<'a> {
+    pub status: Status,
+    pub current: usize,
+    pub cards: Vec<Card<'a>>,
+}
+
+pub fn board<'a>(machines: impl IntoIterator<Item = &'a Machine>, now: i64) -> Vec<Column<'a>> {
+    let mut cards: Vec<_> = machines
+        .into_iter()
+        .flat_map(|machine| {
+            let last_known = match machine.state(now) {
+                State::LastKnown(at) => Some(at),
+                _ => None,
+            };
+            machine
+                .threads()
+                .iter()
+                .filter(move |thread| thread.visible(now))
+                .map(move |thread| Card { thread, last_known })
+        })
+        .collect();
+    cards.sort_by_key(|card| {
+        let thread = card.thread;
+        let order = (
+            thread.status,
+            card.last_known.is_some(),
+            Reverse(thread.updated),
+        );
+        (order, &thread.machine, &thread.id)
+    });
+    cards
+        .chunk_by(|a, b| a.thread.status == b.thread.status)
+        .map(|cards| Column {
+            status: cards[0].thread.status,
+            current: cards
+                .iter()
+                .filter(|card| card.last_known.is_none())
+                .count(),
+            cards: cards.to_vec(),
+        })
+        .collect()
+}
+
+pub fn next_change<'a>(machines: impl IntoIterator<Item = &'a Machine>, now: i64) -> Option<i64> {
+    machines
+        .into_iter()
+        .flat_map(|machine| {
+            let stale = match machine.state(now) {
+                State::Checked(at) => Some(at + CURRENT_FOR),
+                _ => None,
+            };
+            machine
+                .threads()
+                .iter()
+                .flat_map(MainThread::changes)
+                .chain(stale)
+        })
+        .filter(|&at| at > now)
+        .min()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Status::*, *};
+
+    const NOW: i64 = 1_797_847_320_000;
+    const HOUR: i64 = 3_600_000;
+
+    fn thread(machine: &str, id: &str, status: Status, updated: Option<i64>) -> MainThread {
+        MainThread {
+            machine: machine.into(),
+            id: id.into(),
+            title: format!("Title of {id}"),
+            project: Some("Field Guide".into()),
+            status,
+            wait: None,
+            settled: false,
+            snoozed_until: None,
+            updated,
+        }
+    }
+
+    fn checked(at: i64, threads: impl IntoIterator<Item = MainThread>) -> Machine {
+        let mut machine = Machine::default();
+        machine.complete(at, threads);
+        machine
+    }
+
+    type Layout<'a> = Vec<(Status, usize, Vec<(&'a str, &'a str, bool)>)>;
+
+    fn layout<'a>(columns: &[Column<'a>]) -> Layout<'a> {
+        columns
+            .iter()
+            .map(|column| {
+                let cards = column.cards.iter().map(|card| {
+                    let thread = card.thread;
+                    (
+                        thread.machine.as_str(),
+                        thread.id.as_str(),
+                        card.last_known.is_some(),
+                    )
+                });
+                (column.status, column.current, cards.collect())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn status_follows_the_main_threads_own_signals_in_priority_order() {
+        let other = Some(Wait::OtherAgent);
+        let unknown = Some(Wait::Unknown);
+        for (input, blocked, status, expected) in [
+            (
+                Some(true),
+                Some(true),
+                Some("completed"),
+                (AwaitingResponse, None),
+            ),
+            (Some(true), None, None, (AwaitingResponse, None)),
+            (Some(false), Some(true), Some("completed"), (Waiting, other)),
+            (None, Some(true), Some("running"), (Waiting, other)),
+            (None, None, Some("waiting"), (Waiting, unknown)),
+            (
+                Some(false),
+                Some(false),
+                Some("waiting"),
+                (Waiting, unknown),
+            ),
+            (None, None, Some("queued"), (InProgress, None)),
+            (None, None, Some("preparing"), (InProgress, None)),
+            (None, None, Some("starting"), (InProgress, None)),
+            (
+                Some(false),
+                Some(false),
+                Some("running"),
+                (InProgress, None),
+            ),
+            (None, None, Some("completed"), (Completed, None)),
+            (None, None, Some("failed"), (Failed, None)),
+            (None, None, Some("interrupted"), (Interrupted, None)),
+            (None, None, Some("cancelled"), (Cancelled, None)),
+            (None, None, Some("rolled_back"), (RolledBack, None)),
+            (None, None, Some("idle"), (Idle, None)),
+            (None, None, None, (Unknown, None)),
+            (None, None, Some("Running"), (Unknown, None)),
+            (Some(false), Some(false), Some(""), (Unknown, None)),
+        ] {
+            assert_eq!(
+                Status::of(input, blocked, status),
+                expected,
+                "{input:?} {blocked:?} {status:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn statuses_and_wait_reasons_have_their_own_text_labels() {
+        let labels: Vec<_> = [
+            Unknown,
+            Idle,
+            RolledBack,
+            Cancelled,
+            Completed,
+            Interrupted,
+            Failed,
+            Waiting,
+            InProgress,
+            AwaitingResponse,
+        ]
+        .into_iter()
+        .rev()
+        .map(Status::label)
+        .collect();
+        assert_eq!(
+            labels,
+            [
+                "Awaiting response",
+                "In progress",
+                "Waiting",
+                "Failed",
+                "Interrupted",
+                "Completed",
+                "Cancelled",
+                "Rolled back",
+                "Idle",
+                "Unknown"
+            ]
+        );
+        assert_eq!(Wait::OtherAgent.label(), "Waiting for another agent");
+        assert_eq!(Wait::Unknown.label(), "Reason unknown");
+    }
+
+    #[test]
+    fn local_remote_nested_and_parentless_subagents_are_not_main_threads() {
+        for (relationship, delegated, provider_run, expected) in [
+            (None, false, false, false),
+            (Some("fork"), false, false, false),
+            (Some("subagent"), false, false, true),
+            (None, true, false, true),
+            (Some("fork"), true, false, true),
+            (None, false, true, true),
+        ] {
+            assert_eq!(
+                subagent(relationship, delegated, provider_run),
+                expected,
+                "{relationship:?} {delegated} {provider_run}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_reported_snooze_has_an_end() {
+        for (snoozed, until, expected) in [
+            (Some(true), Some(NOW + HOUR), Some(NOW + HOUR)),
+            (None, Some(NOW + HOUR), Some(NOW + HOUR)),
+            (Some(true), None, Some(i64::MAX)),
+            (Some(false), Some(NOW + HOUR), None),
+            (None, None, None),
+        ] {
+            assert_eq!(snooze(snoozed, until), expected, "{snoozed:?} {until:?}");
+        }
+    }
+
+    #[test]
+    fn visibility_applies_snooze_activity_settlement_then_age() {
+        let edge = NOW - 7 * DAY;
+        for (status, settled, snoozed_until, updated, expected) in [
+            (AwaitingResponse, false, Some(NOW + 1), Some(NOW), false),
+            (Idle, false, Some(NOW + 1), None, false),
+            (AwaitingResponse, true, None, Some(NOW - 30 * DAY), true),
+            (InProgress, true, None, Some(NOW - 30 * DAY), true),
+            (Waiting, true, None, None, true),
+            (AwaitingResponse, false, Some(NOW), Some(edge), true),
+            (Completed, true, None, Some(NOW), false),
+            (Unknown, true, None, None, false),
+            (Failed, false, None, Some(edge + 1), true),
+            (Failed, false, None, Some(edge), false),
+            (Unknown, false, None, Some(NOW - 2 * HOUR), true),
+            (Unknown, false, None, Some(NOW - 8 * DAY), false),
+            (Idle, false, None, None, true),
+            (Completed, false, None, Some(NOW + HOUR), true),
+            (Completed, false, Some(NOW), Some(edge + 1), true),
+            (Completed, false, Some(NOW + 1), Some(edge + 1), false),
+        ] {
+            let main = MainThread {
+                settled,
+                snoozed_until,
+                ..thread("this-mac", "trail", status, updated)
+            };
+            assert_eq!(
+                main.visible(NOW),
+                expected,
+                "{status:?} settled {settled} snoozed {snoozed_until:?} updated {updated:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_check_keeps_one_entry_per_machine_and_thread() {
+        let mut first = thread("cedar", "trail", Completed, Some(NOW - HOUR));
+        first.title = "Index trail maps".into();
+        let mut repeat = first.clone();
+        repeat.updated = Some(NOW - 2 * HOUR);
+        let mut newer = first.clone();
+        newer.status = AwaitingResponse;
+        newer.updated = Some(NOW);
+        let mut same_title = thread("cedar", "copy", Completed, Some(NOW - HOUR));
+        same_title.title = first.title.clone();
+        let machine = checked(
+            NOW,
+            [
+                first.clone(),
+                repeat,
+                same_title.clone(),
+                newer.clone(),
+                first,
+            ],
+        );
+        let mut threads: Vec<_> = machine.threads().iter().collect();
+        threads.sort_by_key(|thread| &thread.id);
+        assert_eq!(threads, [&same_title, &newer]);
+    }
+
+    #[test]
+    fn columns_follow_status_order_and_sort_newest_first_with_ties_by_ids() {
+        let mac = checked(
+            NOW,
+            [
+                thread("this-mac", "b", Completed, Some(NOW - HOUR)),
+                thread("this-mac", "a", Completed, Some(NOW - HOUR)),
+                thread("this-mac", "old", Completed, Some(NOW - 2 * HOUR)),
+                thread("this-mac", "unknown", Completed, None),
+                thread("this-mac", "new", Completed, Some(NOW)),
+                thread("this-mac", "trail", InProgress, None),
+                thread("this-mac", "ask", AwaitingResponse, Some(NOW - 9 * DAY)),
+                thread("this-mac", "gone", Idle, Some(NOW - 8 * DAY)),
+            ],
+        );
+        let cedar = checked(
+            NOW,
+            [
+                thread("cedar", "trail", Completed, Some(NOW - HOUR)),
+                thread("cedar", "a", Completed, Some(NOW - HOUR)),
+            ],
+        );
+        assert_eq!(
+            layout(&board([&mac, &cedar], NOW)),
+            [
+                (AwaitingResponse, 1, vec![("this-mac", "ask", false)]),
+                (InProgress, 1, vec![("this-mac", "trail", false)]),
+                (
+                    Completed,
+                    7,
+                    vec![
+                        ("this-mac", "new", false),
+                        ("cedar", "a", false),
+                        ("cedar", "trail", false),
+                        ("this-mac", "a", false),
+                        ("this-mac", "b", false),
+                        ("this-mac", "old", false),
+                        ("this-mac", "unknown", false),
+                    ]
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn machine_state_tells_loading_and_failures_from_current_and_last_known_results() {
+        let mut machine = Machine::default();
+        assert_eq!(machine.state(NOW), State::Loading);
+        machine.fail(Failure::Unavailable);
+        assert_eq!(machine.state(NOW), State::Unavailable);
+        machine.fail(Failure::Incomplete);
+        assert_eq!(machine.state(NOW), State::Incomplete);
+        machine.complete(NOW, []);
+        assert_eq!(machine.state(NOW), State::Checked(NOW));
+        assert_eq!(machine.state(NOW + 59_999), State::Checked(NOW));
+        assert_eq!(machine.state(NOW + 60_000), State::LastKnown(NOW));
+        machine.complete(NOW + 30_000, []);
+        machine.fail(Failure::Unavailable);
+        assert_eq!(machine.state(NOW + 30_001), State::LastKnown(NOW + 30_000));
+        machine.fail(Failure::Incomplete);
+        assert_eq!(machine.state(NOW + 30_001), State::LastKnown(NOW + 30_000));
+        machine.complete(NOW + 31_000, []);
+        assert_eq!(machine.state(NOW + 31_000), State::Checked(NOW + 31_000));
+    }
+
+    #[test]
+    fn a_failed_check_keeps_its_last_result_as_last_known_outside_the_counts() {
+        let mut cedar = checked(
+            NOW,
+            [
+                thread("cedar", "proof", AwaitingResponse, Some(NOW - HOUR)),
+                thread("cedar", "older", AwaitingResponse, Some(NOW - 2 * HOUR)),
+            ],
+        );
+        let mac = checked(
+            NOW,
+            [thread(
+                "this-mac",
+                "oldest",
+                AwaitingResponse,
+                Some(NOW - 3 * HOUR),
+            )],
+        );
+        cedar.fail(Failure::Unavailable);
+        let columns = board([&cedar, &mac], NOW + 1);
+        assert_eq!(
+            layout(&columns),
+            [(
+                AwaitingResponse,
+                1,
+                vec![
+                    ("this-mac", "oldest", false),
+                    ("cedar", "proof", true),
+                    ("cedar", "older", true),
+                ]
+            )]
+        );
+        assert_eq!(columns[0].cards[1].last_known, Some(NOW));
+        cedar.complete(NOW + 2, []);
+        assert_eq!(
+            layout(&board([&cedar, &mac], NOW + 2)),
+            [(AwaitingResponse, 1, vec![("this-mac", "oldest", false)])]
+        );
+    }
+
+    #[test]
+    fn last_known_results_still_age_out_and_reappear_when_a_snooze_ends() {
+        let old = thread("cedar", "proof", Completed, Some(NOW - 7 * DAY + HOUR));
+        let mut napping = thread("cedar", "nap", Completed, Some(NOW));
+        napping.snoozed_until = Some(NOW + 2 * HOUR);
+        let cedar = checked(NOW, [old, napping]);
+        assert_eq!(
+            layout(&board([&cedar], NOW)),
+            [(Completed, 1, vec![("cedar", "proof", false)])]
+        );
+        assert_eq!(next_change([&cedar], NOW), Some(NOW + 60_000));
+        assert_eq!(
+            layout(&board([&cedar], NOW + 60_000)),
+            [(Completed, 0, vec![("cedar", "proof", true)])]
+        );
+        assert_eq!(next_change([&cedar], NOW + 60_000), Some(NOW + HOUR));
+        assert_eq!(layout(&board([&cedar], NOW + HOUR)), []);
+        assert_eq!(next_change([&cedar], NOW + HOUR), Some(NOW + 2 * HOUR));
+        assert_eq!(
+            layout(&board([&cedar], NOW + 2 * HOUR)),
+            [(Completed, 0, vec![("cedar", "nap", true)])]
+        );
+        assert_eq!(next_change([&cedar], NOW + 2 * HOUR), Some(NOW + 7 * DAY));
+        assert_eq!(layout(&board([&cedar], NOW + 7 * DAY)), []);
+        assert_eq!(next_change([&cedar], NOW + 7 * DAY), None);
+    }
+}

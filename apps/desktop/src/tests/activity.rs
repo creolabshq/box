@@ -112,22 +112,69 @@ fn pairs(query: &str) -> HashMap<String, String> {
     form::parse(query.as_bytes()).into_owned().collect()
 }
 
+struct Call {
+    request: Request,
+    id: Value,
+    arguments: Value,
+}
+
+impl Call {
+    fn reply(self, content: Value) {
+        let text = rune_json::to_string(&content).unwrap();
+        self.request.respond(
+            200,
+            "",
+            json!({
+                "jsonrpc":"2.0", "id":self.id,
+                "result":{"content":[{"type":"text","text":text}], "structuredContent":content, "isError":false}
+            }),
+        );
+    }
+}
+
+const MAC: &str = "mac-7f3a";
+
 impl T3 {
-    fn discover(&self, app: &mut App, token: &str) -> Request {
+    fn call(&self, app: &mut App, token: &str, tool: &str) -> Call {
         let request = self.request(app, "post /mcp");
-        assert!(
-            request
-                .headers
-                .contains(&format!("authorization: bearer {token}\r\n"))
+        for header in [
+            format!("authorization: bearer {token}\r\n"),
+            "accept: application/json, text/event-stream\r\n".into(),
+            "mcp-method: tools/call\r\n".into(),
+            format!("mcp-name: {tool}\r\n"),
+        ] {
+            assert!(request.headers.contains(&header), "{header}");
+        }
+        let body = rune_json::parse_owned(&request.body).unwrap();
+        assert_eq!(body["method"].as_str(), Some("tools/call"));
+        assert_eq!(body["params"]["name"].as_str(), Some(tool));
+        Call {
+            id: body["id"].clone(),
+            arguments: body["params"]["arguments"].clone(),
+            request,
+        }
+    }
+
+    fn links(&self, app: &mut App, token: &str) {
+        self.call(app, token, "t3_environment_links").reply(json!({
+            "environmentId": MAC, "links": [], "notListed": "marker: link another machine"
+        }));
+    }
+
+    fn check(&self, app: &mut App, token: &str, projects: Value, threads: Value) {
+        self.links(app, token);
+        let list = self.call(app, token, "t3_project_list");
+        assert_eq!(list.arguments, json!({"cursor":0, "limit":50}));
+        list.reply(json!({"projects": projects, "nextCursor": null}));
+        let list = self.call(app, token, "t3_thread_list");
+        assert_eq!(
+            list.arguments,
+            json!({"allProjects":true, "includeSubagents":false, "cursor":0, "limit":50})
         );
-        assert!(
-            request
-                .headers
-                .contains("accept: application/json, text/event-stream")
-        );
-        let call = rune_json::parse_owned(&request.body).unwrap();
-        assert_eq!(call["method"].as_str(), Some("server/discover"));
-        request
+        let total = threads.len();
+        list.reply(json!({
+            "projectId": null, "currentThreadId": null, "threads": threads, "nextCursor": null, "total": total
+        }));
     }
 
     fn new() -> Self {
@@ -347,7 +394,7 @@ fn approval_saves_only_this_editions_grant_and_reuses_it_on_relaunch() {
     for (edition, token) in [(DEV, "dev-grant"), (BOX, "box-grant")] {
         let mut app = desktop(edition, &vault);
         issue(t3.exchange(&mut app, edition.0), token);
-        t3.discover(&mut app, token).connected();
+        t3.check(&mut app, token, json!([]), json!([]));
         wait(&mut app, |app| app.find("manage"));
         click(&mut app, "manage");
         assert!(app.find_by_role("text", &t3.address()).is_ok());
@@ -368,7 +415,7 @@ fn approval_saves_only_this_editions_grant_and_reuses_it_on_relaunch() {
         assert!(app.find_by_role("text", &date).is_ok());
     }
     let mut app = desktop(DEV, &vault);
-    t3.discover(&mut app, "dev-grant").connected();
+    t3.check(&mut app, "dev-grant", json!([]), json!([]));
     assert!(app.find_by_role("button", "Manage connection").is_ok());
     assert!(app.take_url_requests().is_empty());
     click(&mut app, "manage");
@@ -410,32 +457,25 @@ fn keychain_errors_offer_retry_and_an_unsaved_grant_is_revoked() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-impl Request {
-    fn connected(self) {
-        self.respond(
-            200,
-            "",
-            json!({"jsonrpc":"2.0","id":1,"result":{"supportedVersions":["2026-07-28"]}}),
-        );
-    }
-}
-
 #[test]
 fn an_outage_keeps_access_but_a_rejected_grant_requires_explicit_reconnection() {
     let t3 = T3::new();
     let vault = Arc::new(Vault::default());
     let mut app = desktop(DEV, &vault);
     issue(t3.exchange(&mut app, DEV.0), "dev-grant");
-    t3.discover(&mut app, "dev-grant")
+    t3.call(&mut app, "dev-grant", "t3_environment_links")
+        .request
         .respond(503, "", json!({}));
-    wait(&mut app, |app| app.find("offline"));
+    wait(&mut app, |app| app.find_by_role("text", "Unavailable").ok());
     assert!(app.find("manage").is_some());
     app.frame(31.);
-    t3.discover(&mut app, "dev-grant").respond(
-        401,
-        "WWW-Authenticate: Bearer error=\"invalid_token\"\r\n",
-        json!({"error":"invalid_mcp_credential"}),
-    );
+    t3.call(&mut app, "dev-grant", "t3_environment_links")
+        .request
+        .respond(
+            401,
+            "WWW-Authenticate: Bearer error=\"invalid_token\"\r\n",
+            json!({"error":"invalid_mcp_credential"}),
+        );
     wait(&mut app, |app| app.find("paste-mcp"));
     assert!(app.find_by_role("text", "Reconnect").is_ok());
     let record = String::from_utf8(vault.read(DEV.1).unwrap().unwrap()).unwrap();
@@ -464,10 +504,10 @@ fn expiry_while_a_request_is_in_flight_discards_the_grant_and_ignores_the_reply(
             "access_token":"dev-grant","token_type":"Bearer","expires_in":60
         }),
     );
-    let late = t3.discover(&mut app, "dev-grant");
+    let late = t3.call(&mut app, "dev-grant", "t3_environment_links");
     app.frame(61.);
     wait(&mut app, |app| app.find("paste-mcp"));
-    late.connected();
+    late.reply(json!({"environmentId": MAC, "links": [], "notListed": ""}));
     app.frame(60.);
     assert!(app.find_by_role("text", &t3.address()).is_ok());
     assert!(app.find("manage").is_none());
@@ -484,13 +524,13 @@ fn disconnect_erases_local_access_before_revocation_and_warns_when_offline() {
     let path = dir.join("prefs.json");
     let mut app = desktop_with_prefs(DEV, &vault, Prefs::at(&path));
     issue(t3.exchange(&mut app, DEV.0), "dev-grant");
-    let late = t3.discover(&mut app, "dev-grant");
+    let late = t3.call(&mut app, "dev-grant", "t3_environment_links");
     click(&mut app, "manage");
     click(&mut app, "disconnect");
     let revoke = t3.request(&mut app, "post /revoke");
     wait(&mut app, |app| app.find("t3"));
     assert!(vault.read(DEV.1).unwrap().is_none());
-    late.respond(401, "", json!({}));
+    late.request.respond(401, "", json!({}));
     click(&mut app, "t3");
     assert!(app.find_by_role("text", &t3.address()).is_err());
     click(&mut app, "paste-mcp");
@@ -581,7 +621,7 @@ fn retry_finishes_pending_disconnect_before_allowing_another_grant() {
     let path = dir.join("prefs.json");
     let mut app = desktop_with_prefs(DEV, &vault, Prefs::at(&path));
     issue(t3.exchange(&mut app, DEV.0), "old-grant");
-    t3.discover(&mut app, "old-grant").connected();
+    t3.check(&mut app, "old-grant", json!([]), json!([]));
     std::fs::rename(&path, dir.join("before")).unwrap();
     std::fs::create_dir(&path).unwrap();
     vault.locked.store(true, Ordering::SeqCst);
@@ -607,10 +647,10 @@ fn retry_finishes_pending_disconnect_before_allowing_another_grant() {
     click(&mut app, "retry");
     wait(&mut app, |app| app.find("t3"));
     issue(t3.exchange(&mut app, DEV.0), "new-grant");
-    t3.discover(&mut app, "new-grant").connected();
+    t3.check(&mut app, "new-grant", json!([]), json!([]));
     drop(app);
     let mut app = desktop_with_prefs(DEV, &vault, Prefs::at(&path));
-    t3.discover(&mut app, "new-grant").connected();
+    t3.check(&mut app, "new-grant", json!([]), json!([]));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -623,7 +663,7 @@ fn a_disconnect_interrupted_by_keychain_lock_cannot_restore_the_grant_on_relaunc
     let path = dir.join("prefs.json");
     let mut app = desktop_with_prefs(DEV, &vault, Prefs::at(&path));
     issue(t3.exchange(&mut app, DEV.0), "dev-grant");
-    t3.discover(&mut app, "dev-grant").connected();
+    t3.check(&mut app, "dev-grant", json!([]), json!([]));
     vault.locked.store(true, Ordering::SeqCst);
     click(&mut app, "manage");
     click(&mut app, "disconnect");
@@ -709,3 +749,5 @@ fn discovery_never_sends_registration_or_grant_data_to_another_server() {
     settle(&mut app);
     assert_eq!(app.state.result.text, "aGVsbG8=");
 }
+
+mod board;
