@@ -16,6 +16,7 @@ use std::{
 };
 
 type App = Runtime<BoxApp>;
+const NOW: i64 = 1_797_847_320_000;
 const BOX: (&str, &str) = ("Box", "com.joancaron.box");
 const DEV: (&str, &str) = ("Box Dev", "com.joancaron.box.dev");
 
@@ -102,7 +103,7 @@ fn desktop_with_prefs(
     vault: &Arc<Vault>,
     prefs: Prefs,
 ) -> App {
-    desktop_on(&Arc::default(), edition, vault, prefs)
+    desktop_on(&Arc::default(), edition, vault, prefs, NOW)
 }
 
 fn desktop_on(
@@ -110,18 +111,20 @@ fn desktop_on(
     edition: (&'static str, &'static str),
     vault: &Arc<Vault>,
     prefs: Prefs,
+    at: i64,
 ) -> App {
     let app = crate::app();
     let handle = app.handle();
-    handle.update(BoxApp::restore_connection);
     let state = BoxApp {
-        handle: Some(handle),
+        handle: Some(handle.clone()),
         activity: Activity::new(edition, vault.clone(), mac.clone(), prefs),
         ..BoxApp::default()
     };
     let mut app = app
         .with_state(state)
         .headless_runtime_with_on_ready((960., 640.), Env::default());
+    app.set_wall_time(std::time::UNIX_EPOCH + Duration::from_millis(at as u64));
+    handle.update(BoxApp::restore_connection);
     app.frame(0.);
     click(&mut app, "activity");
     wait(&mut app, |app| {

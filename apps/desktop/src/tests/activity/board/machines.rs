@@ -1,5 +1,8 @@
 use super::*;
 
+mod offline;
+use offline::Installation;
+
 const CEDAR: &str = "cedar";
 const TOKEN: &str = "dev-grant";
 
@@ -157,7 +160,8 @@ fn both_machines_publish_independently_and_focus_follows_the_right_copy() {
 #[test]
 fn an_interrupted_page_keeps_the_check_time_and_only_complete_replies_restore_counts() {
     let t3 = T3::new();
-    let mut app = connect(&t3, Prefs::memory());
+    let install = Installation::new("interrupted");
+    let mut app = install.connect(&t3);
     let (mac, remote) = both(&t3, &mut app);
     let local = with(trail("running"), json!({"waitingForInput":true}));
     complete(&t3, &mut app, mac, json!([&local]));
@@ -192,6 +196,8 @@ fn an_interrupted_page_keeps_the_check_time_and_only_complete_replies_restore_co
             .is_ok()
     );
 
+    let mut previous = current.clone();
+    let mut checked_at = NOW;
     for (result, expected, count) in [
         (json!([proof(true)]), Some(current.clone()), 2),
         (
@@ -201,25 +207,54 @@ fn an_interrupted_page_keeps_the_check_time_and_only_complete_replies_restore_co
         ),
         (json!([]), None, 1),
     ] {
-        app.frame(30.);
+        drop(app);
+        app = install.launch(DEV, checked_at + MINUTE);
+        let last = format!("Last known {}. {previous}", when(checked_at));
+        assert!(cards(&app).contains(&last));
+        assert_eq!(lanes(&app)[0].0, "Awaiting response, 0 current");
         let (mac, remote) = both(&t3, &mut app);
         complete(&t3, &mut app, mac, json!([&local]));
         complete(&t3, &mut app, remote, result);
         wait(&mut app, |app| {
-            let actual = cards(app).into_iter().find(|c| c.contains("Cedar"));
-            (actual == expected).then_some(())
+            let current = cards(app);
+            (!current.iter().any(|s| s.starts_with("Last known"))).then_some(())
         });
+        let actual = cards(&app).into_iter().find(|c| c.contains("Cedar"));
+        assert_eq!(actual, expected);
         assert_eq!(
             lanes(&app)[0].0,
             format!("Awaiting response, {count} current")
         );
         assert!(app.find_by_role("text", "Last known").is_err());
+        if let Some(current) = expected {
+            previous = current;
+        }
+        checked_at += MINUTE;
     }
     assert!(app.find_by_role("text", "Cedar").is_ok());
+    assert!(!install.disk(DEV).contains("Review the print proof"));
+    drop(app);
+    let mut app = install.launch(DEV, checked_at + MINUTE);
+    for view in ["kanban", "list"] {
+        click(&mut app, view);
+        assert_eq!(cards(&app).len(), 1);
+        assert!(app.find_by_role("text", "Cedar").is_ok());
+        let last = format!("Last known {}", when(checked_at));
+        assert_eq!(
+            app.elements()
+                .iter()
+                .filter(|e| e.accessible_name.as_deref() == Some(&last))
+                .count(),
+            2
+        );
+    }
 }
 
 fn initial_check(t3: &T3) -> App {
-    let mut app = connect(t3, Prefs::memory());
+    checked(t3, connect(t3, Prefs::memory()))
+}
+
+fn checked(t3: &T3, mut app: App) -> App {
     let (mac, remote) = both(t3, &mut app);
     complete(t3, &mut app, mac, json!([trail("running")]));
     complete(t3, &mut app, remote, json!([proof(true)]));
@@ -292,7 +327,12 @@ fn a_slow_machine_ages_during_its_read_without_delaying_manual_or_background_che
 fn lost_discovery_keeps_both_results_but_link_expiry_or_removal_forgets_cedar() {
     for removed in [false, true] {
         let t3 = T3::new();
-        let mut app = initial_check(&t3);
+        let install = Installation::new("link-loss");
+        let mut app = checked(&t3, install.connect(&t3));
+        let grant = install.credential();
+        click(&mut app, "kanban");
+        press(&mut app, Key::Down);
+        assert!(focused(&app).contains("Cedar"));
         click(&mut app, "refresh");
         t3.call(&mut app, TOKEN, "t3_environment_links")
             .reply(json!({"links":[]}));
@@ -303,6 +343,7 @@ fn lost_discovery_keeps_both_results_but_link_expiry_or_removal_forgets_cedar() 
                 .then_some(())
         });
         assert_eq!(cards(&app).len(), 2);
+        assert!(install.disk(DEV).contains("Review the print proof"));
         click(&mut app, "refresh");
         discover(&t3, &mut app, cedar("reachable", NOW + 5000));
         let (mac, remote) = project_lists(&t3, &mut app);
@@ -324,7 +365,12 @@ fn lost_discovery_keeps_both_results_but_link_expiry_or_removal_forgets_cedar() 
         }
         let mac = t3.call(&mut app, TOKEN, "t3_project_list");
         assert!(mac.arguments.get("environmentId").is_none());
-        late.reply(json!({"threads":[proof(true)], "nextCursor":null}));
+        let Screen::Connected(connection) = &app.state.activity.screen else {
+            panic!()
+        };
+        assert!(connection.remembered.is_none());
+        assert!(!install.disk(DEV).contains("Cedar"));
+        finish_interrupted_read(&mut app, late, json!([proof(true)]));
         complete(&t3, &mut app, mac, json!([trail("waiting")]));
         wait(&mut app, |app| {
             app.find_by_role("group", "Waiting, 1 current").ok()
@@ -334,6 +380,12 @@ fn lost_discovery_keeps_both_results_but_link_expiry_or_removal_forgets_cedar() 
         assert_eq!(cards(&app).len(), 1);
         assert!(cards(&app)[0].contains("This Mac"));
         assert!(t3.listener.accept().is_err());
+        assert_eq!(install.credential(), grant);
+        assert!(!install.disk(DEV).contains("Review the print proof"));
+        drop(app);
+        let app = install.launch(DEV, NOW + MINUTE);
+        assert_eq!(cards(&app).len(), 1);
+        assert!(cards(&app)[0].contains("This Mac"));
     }
 }
 
@@ -541,7 +593,8 @@ fn losing_the_server_during_a_linked_read_also_affects_this_mac() {
 #[test]
 fn local_server_loss_affects_both_machines_and_a_rejected_grant_ends_all_checks() {
     let t3 = T3::new();
-    let mut app = initial_check(&t3);
+    let install = Installation::new("grant-rejected");
+    let mut app = checked(&t3, install.connect(&t3));
     app.frame(30.);
     let (mac, remote) = both(&t3, &mut app);
     let late = threads(&t3, &mut app, remote);
@@ -556,12 +609,33 @@ fn local_server_loss_affects_both_machines_and_a_rejected_grant_ends_all_checks(
     click(&mut app, "refresh");
     let (mac, remote) = both(&t3, &mut app);
     assert_eq!(cards(&app).len(), 2);
-    remote.request.respond(401, "", json!({}));
+    let late = threads(&t3, &mut app, mac);
+    remote.request.respond(
+        403,
+        "WWW-Authenticate: Bearer error=\"invalid_token\"\r\n",
+        json!({}),
+    );
     wait(&mut app, |app| app.find("paste-mcp"));
-    mac.reply(json!({"projects":[], "nextCursor":null}));
+    assert!(!install.credential().unwrap().contains(TOKEN));
+    assert!(!install.disk(DEV).contains("Index trail maps"));
+    late.reply(json!({"threads":[trail("running")], "nextCursor":null}));
+    wait(&mut app, |app| {
+        app.state.activity.workers.is_empty().then_some(())
+    });
     app.frame(90.);
     assert!(cards(&app).is_empty());
     assert!(app.find_by_role("text", "Reconnect").is_ok());
+    assert!(!install.disk(DEV).contains("Cedar"));
+    drop(app);
+    let mut app = install.launch(DEV, NOW + DAY);
+    assert!(app.find_by_role("text", &t3.address()).is_ok());
+    assert!(cards(&app).is_empty());
+    click(&mut app, "paste-mcp");
+    let paste = app.take_clipboard_read_requests().pop().unwrap();
+    let other = "https://cedar.example/mcp";
+    app.complete_clipboard_read(paste.id, ClipboardContent::new(other));
+    app.frame(0.);
+    assert!(app.find_by_role("text", other).is_ok());
     assert!(t3.listener.accept().is_err());
 }
 

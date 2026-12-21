@@ -1,0 +1,236 @@
+use super::{http, oauth::Grant};
+use box_core::activity::{Machine, MainThread, State, Status, Wait};
+use rune::prefs::Prefs;
+use rune_json::{Value, json, to_vec};
+use rune_sha::{hex_lower, hmac_sha256};
+use std::{
+    collections::HashSet,
+    fs,
+    io::{self, ErrorKind, Write},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone)]
+pub struct Results {
+    directory: Option<PathBuf>,
+    edition: &'static str,
+}
+
+impl Results {
+    pub fn new(prefs: &Prefs, edition: &'static str) -> Self {
+        Self {
+            directory: prefs
+                .path()
+                .map(|p| p.with_file_name(format!("{edition}.activity"))),
+            edition,
+        }
+    }
+
+    fn filename(&self, grant: &Grant, id: &str) -> String {
+        let key = format!("{}\0{}\0{id}", self.edition, grant.server.0);
+        hex_lower(&hmac_sha256(grant.token.as_bytes(), key.as_bytes()))
+    }
+
+    pub fn clear(&self) -> io::Result<()> {
+        if let Some(dir) = &self.directory {
+            for entry in files(dir)? {
+                fs::remove_file(entry.path())?;
+            }
+            missing_ok(fs::remove_file(dir.with_extension("pending")))?;
+        }
+        Ok(())
+    }
+
+    pub fn record_failures(&self, grant: &Grant, unsaved: &HashSet<String>) -> io::Result<()> {
+        let Some(dir) = &self.directory else {
+            return Ok(());
+        };
+        let path = dir.with_extension("pending");
+        if unsaved.is_empty() {
+            return missing_ok(fs::remove_file(path));
+        }
+        let names = unsaved
+            .iter()
+            .map(|id| self.filename(grant, id))
+            .collect::<Vec<_>>();
+        replace(&path, names.join("\n").as_bytes())
+    }
+
+    pub fn remove(&self, grant: &Grant, id: &str) -> io::Result<()> {
+        if let Some(dir) = &self.directory {
+            check_directory(dir)?;
+            missing_ok(fs::remove_file(dir.join(self.filename(grant, id))))?;
+        }
+        Ok(())
+    }
+
+    pub fn save(&self, grant: &Grant, id: &str, machine: &Machine, now: i64) -> io::Result<()> {
+        let Some(dir) = &self.directory else {
+            return Ok(());
+        };
+        let (State::Checked(at) | State::LastKnown(at)) = machine.state(now) else {
+            return self.remove(grant, id);
+        };
+        let threads = machine.threads(now).iter().map(encode).collect::<Vec<_>>();
+        let record = json!({
+            "machine":id, "name": &machine.name, "checked":at, "threads":threads,
+            "grantExpires":grant.expires, "linkExpires":machine.link().expires()
+        });
+        let bytes = to_vec(&record).map_err(|_| ErrorKind::InvalidData)?;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
+        check_directory(dir)?;
+        let path = dir.join(self.filename(grant, id));
+        replace(&path, &bytes)
+    }
+
+    pub fn load(&self, grant: &Grant, now: i64) -> io::Result<Vec<(String, Machine)>> {
+        let mut saved = Vec::new();
+        let Some(dir) = &self.directory else {
+            return Ok(saved);
+        };
+        let pending = dir.with_extension("pending");
+        let failed = match fs::read_to_string(&pending) {
+            Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
+            other => other?,
+        };
+        for entry in files(dir)? {
+            let path = entry.path();
+            if !failed.lines().any(|name| entry.file_name() == name)
+                && entry.file_type()?.is_file()
+                && path.extension().is_none()
+                && let Some(record) = http::decode(&fs::read(&path)?)
+                && record["grantExpires"].as_u64() == Some(grant.expires)
+                && let Some(id) = record["machine"]
+                    .as_str()
+                    .filter(|id| !id.trim().is_empty())
+                && path == dir.join(self.filename(grant, id))
+                && let Some(machine) = decode(&record, id, now)
+            {
+                saved.push((id.to_owned(), machine));
+            } else {
+                fs::remove_file(path)?;
+            }
+        }
+        missing_ok(fs::remove_file(pending))?;
+        Ok(saved)
+    }
+}
+
+fn check_directory(dir: &Path) -> io::Result<()> {
+    if dir.is_symlink() {
+        return Err(ErrorKind::InvalidInput.into());
+    }
+    Ok(())
+}
+
+fn files(dir: &Path) -> io::Result<Vec<fs::DirEntry>> {
+    check_directory(dir)?;
+    let entries = match fs::read_dir(dir) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(vec![]),
+        other => other?,
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let base = name.strip_suffix(".tmp").unwrap_or(name);
+        if base.len() == 64 && base.bytes().all(|c| c.is_ascii_hexdigit()) {
+            files.push(entry);
+        }
+    }
+    Ok(files)
+}
+
+fn missing_ok(result: io::Result<()>) -> io::Result<()> {
+    result.or_else(|error| match error.kind() {
+        ErrorKind::NotFound => Ok(()),
+        _ => Err(error),
+    })
+}
+
+fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let tmp = path.with_added_extension("tmp");
+    missing_ok(fs::remove_file(&tmp))?;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    file.write_all(bytes)
+        .and_then(|_| fs::rename(&tmp, path))
+        .inspect_err(|_| {
+            let _ = fs::remove_file(tmp);
+        })
+}
+
+fn encode(thread: &MainThread) -> Value {
+    let status = match thread.status {
+        Status::AwaitingResponse => "input",
+        Status::InProgress => "running",
+        Status::Waiting if thread.wait == Some(Wait::OtherAgent) => "blocked",
+        Status::Waiting => "waiting",
+        Status::Failed => "failed",
+        Status::Interrupted => "interrupted",
+        Status::Completed => "completed",
+        Status::Cancelled => "cancelled",
+        Status::RolledBack => "rolled_back",
+        Status::Idle => "idle",
+        Status::Unknown => "unknown",
+    };
+    json!({
+        "id": &thread.id, "title": &thread.title, "project": thread.project.as_deref(),
+        "status":status, "settled":thread.settled, "snoozedUntil": thread.snoozed_until,
+        "updated":thread.updated
+    })
+}
+
+fn optional_time(value: &Value) -> Option<Option<i64>> {
+    if value.is_null() {
+        Some(None)
+    } else {
+        value.as_i64().map(Some)
+    }
+}
+
+fn decode(record: &Value, machine: &str, now: i64) -> Option<Machine> {
+    let expires = optional_time(record.get("linkExpires")?)?;
+    let checked = record["checked"].as_i64()?;
+    if expires.is_some_and(|at| at <= now || at <= checked) || checked < 0 {
+        return None;
+    }
+    let mut threads = Vec::new();
+    for row in record["threads"].as_array()? {
+        let signal = row["status"].as_str()?;
+        let (status, wait) = Status::of(
+            Some(signal == "input"),
+            Some(signal == "blocked"),
+            Some(signal),
+        );
+        let project = match row.get("project")? {
+            Value::Null => None,
+            value => Some(value.as_str()?.to_owned()),
+        };
+        threads.push(MainThread {
+            machine: machine.to_owned(),
+            id: row["id"].as_str().filter(|id| !id.is_empty())?.to_owned(),
+            title: row["title"].as_str()?.to_owned(),
+            project,
+            status,
+            wait,
+            settled: row["settled"].as_bool()?,
+            snoozed_until: optional_time(row.get("snoozedUntil")?)?,
+            updated: optional_time(row.get("updated")?)?,
+        });
+    }
+    Some(Machine::restore(
+        record["name"].as_str()?.into(),
+        expires,
+        checked,
+        threads,
+    ))
+}

@@ -66,6 +66,18 @@ machines, it keeps checking this Mac and marks earlier remote results
 **Last known**. If a link expires or is removed, Box clears that machine’s activity.
 Box only lists machines, projects and threads. It does not read messages.
 
+Box saves the last complete check for each machine on this Mac. The saved
+details include project and thread titles, which can contain prompt text.
+Box and Box Dev keep separate results. When you reopen Box, each machine
+starts at **Last known** until its first complete check, even if you just
+quit. You can still open its threads while the grant and any machine link
+remain valid.
+
+When access expires or T3 Code rejects it, Box clears the saved results
+and token. Choose **Reconnect** to approve access again. You can paste a
+different address first. **Disconnect** also removes the address, even
+offline. Box can detect a revocation only when it reaches T3 Code.
+
 Click a card or row, press Return or use VoiceOver to open that main
 thread in T3 Code. Last known entries open the same way. Box builds the
 link only from the machine and thread IDs. If T3 Code is not the app that

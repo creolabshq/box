@@ -84,7 +84,7 @@ pub fn page(activity: &Activity, k: &Kit, cx: &Cx<BoxApp>) -> El {
                         .child(address(server))
                 }));
             body.child(paragraph(
-                    "Box covers all projects on this Mac and its linked machines. Thread titles can contain prompt text."
+                    "Box covers all projects on this Mac and its linked machines. Box saves each machine’s last complete check on this Mac, including thread titles that can contain prompt text."
                 ))
                 .child(paragraph(
                     "We recommend Auto. Read only is enough and also permits reading messages. Auto adds actions such as starting and stopping threads. You can choose any level."
@@ -108,7 +108,7 @@ pub fn page(activity: &Activity, k: &Kit, cx: &Cx<BoxApp>) -> El {
         Screen::Busy => body.child(paragraph("Checking access…")),
         Screen::CleanupFailed => body
             .child(heading("Couldn’t finish removing access"))
-            .child(alert(k, "Unlock Keychain and make sure Box can save settings. Retry before quitting or the saved connection may return.").key("cleanup-warning"))
+            .child(alert(k, "Unlock Keychain and make sure Box can update its files in Application Support. Retry before quitting or saved access and activity may return.").key("cleanup-warning"))
             .child(action(k, "retry", "Retry", true).on_press(BoxApp::restore_connection)),
         Screen::Locked => body
             .child(heading("Keychain unavailable"))
@@ -282,6 +282,9 @@ fn overview(activity: &Activity, connection: &Connection, k: &Kit, cx: &Cx<BoxAp
             .child(text(checked).font(k.ty.text_small).color(c.text_muted))
     });
     let mut notices = notices(activity, k);
+    if connection.storage_error {
+        notices.push(alert(k, "Box couldn’t update saved activity on this Mac. Check that Box can write to Application Support.").key("storage-warning"));
+    }
     if activity.inactive.unsaved {
         notices.push(alert(k, "Box couldn’t save the inactive main thread setting. Your choice applies until you quit Box."));
     }

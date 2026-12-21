@@ -3,13 +3,15 @@ mod http;
 mod inactive;
 mod launch;
 mod oauth;
+mod results;
 mod schedule;
 mod store;
 
 use crate::{BoxApp, Page};
-use box_core::activity::MainThread;
+use box_core::activity::{Machine, MainThread};
 use inactive::InactiveThreads;
 pub use launch::Launcher;
+use results::Results;
 use rune::{AppHandle, Chord, ChordKey, ChordMod, KeyEvent, LiveRegion, Tx, WakeKey, prefs::Prefs};
 use rune_base64::URL_SAFE_NO_PAD;
 use rune_http::{Scheme, Url};
@@ -96,10 +98,13 @@ impl View {
     }
 }
 
+fn machine_prefix(machine: &str) -> String {
+    format!("thread-{}.", URL_SAFE_NO_PAD.encode(machine.as_bytes()))
+}
+
 pub fn entry_key(thread: &MainThread) -> String {
-    let machine = URL_SAFE_NO_PAD.encode(thread.machine.as_bytes());
     let id = URL_SAFE_NO_PAD.encode(thread.id.as_bytes());
-    format!("thread-{machine}.{id}")
+    format!("{}{id}", machine_prefix(&thread.machine))
 }
 
 pub struct Activity {
@@ -112,6 +117,7 @@ pub struct Activity {
     pub error: Option<&'static str>,
     attempt: Arc<()>,
     store: Store,
+    results: Results,
     launcher: Arc<dyn Launcher>,
     pub unconfirmed: bool,
     pub warning_error: Option<&'static str>,
@@ -165,6 +171,7 @@ impl Activity {
                 service,
                 credentials,
             },
+            results: Results::new(&prefs, service),
             launcher,
             unconfirmed: prefs.get(REVOCATION_WARNING).unwrap_or(false),
             warning_error: None,
@@ -273,6 +280,9 @@ impl Activity {
 impl BoxApp {
     pub fn restore_connection(&mut self, tx: &mut Tx) {
         let store = self.activity.store.clone();
+        let results = self.activity.results.clone();
+        let launcher = self.activity.launcher.clone();
+        let now = tx.unix_ms();
         let pending = self.activity.pending_removal;
         let recorded = pending.is_none_or(|removal| {
             self.activity
@@ -282,10 +292,27 @@ impl BoxApp {
                 && self.activity.prefs.is_persistent()
         });
         self.show_activity(Screen::Busy, tx);
+        let erased = pending.is_none() || results.clear().is_ok();
         if !self.activity_task(
-            move |_| store.load(pending),
-            move |app, result, tx| {
-                if result.is_err() && !recorded {
+            move |_| {
+                let result = store.load(pending, now);
+                let saved = match &result {
+                    Ok(Access::Active(grant)) => results.load(grant, now),
+                    Ok(_) if pending.is_none() => results.clear().map(|_| vec![]),
+                    _ => Ok(vec![]),
+                };
+                let handler = saved
+                    .as_ref()
+                    .ok()
+                    .filter(|s| !s.is_empty())
+                    .and_then(|_| launcher.handler());
+                (result, saved, handler)
+            },
+            move |app, (result, saved, handler), tx| {
+                let Ok(saved) = saved else {
+                    return app.show_activity(Screen::CleanupFailed, tx);
+                };
+                if !erased || result.is_err() && !recorded {
                     return app.show_activity(Screen::CleanupFailed, tx);
                 }
                 if pending.is_some() && result.is_ok() {
@@ -294,11 +321,12 @@ impl BoxApp {
                     }
                     app.activity.pending_removal = None;
                 }
-                app.restored(result, tx);
+                app.restored(result, saved, tx);
+                app.activity.update_direct_link(handler);
             },
         ) {
             self.show_activity(
-                if recorded {
+                if recorded && erased {
                     Screen::Locked
                 } else {
                     Screen::CleanupFailed
@@ -308,7 +336,7 @@ impl BoxApp {
         }
     }
 
-    fn restored(&mut self, result: Result<Access, ()>, tx: &mut Tx) {
+    fn restored(&mut self, result: Result<Access, ()>, saved: Vec<(String, Machine)>, tx: &mut Tx) {
         self.activity.error = None;
         self.activity.reconnect = matches!(result, Ok(Access::Reconnect(_)));
         match result {
@@ -320,7 +348,14 @@ impl BoxApp {
             }
             Ok(Access::Active(grant)) => {
                 self.activity.server = None;
-                let connection = Connection::new(grant, tx.clock());
+                let mut connection =
+                    Connection::new(grant, self.activity.results.clone(), saved, tx.clock());
+                connection.publish(
+                    self.activity.view,
+                    self.activity.inactive.filter,
+                    tx,
+                    |_| {},
+                );
                 self.show_activity(Screen::Connected(Box::new(connection)), tx);
                 self.poll_activity(tx.clock(), tx);
             }
@@ -407,7 +442,7 @@ impl BoxApp {
             return;
         };
         tx.instant();
-        if connection.expired(tx.clock()) {
+        if connection.expired(tx) {
             return self.end_connection(Removal::Reconnect, tx);
         }
         if !connection.direct_link {
@@ -550,7 +585,7 @@ impl BoxApp {
         );
         self.activity.finish_grant_request(confirmed);
         match result {
-            Redemption::Saved(grant) => self.restored(Ok(Access::Active(grant)), tx),
+            Redemption::Saved(grant) => self.restored(Ok(Access::Active(grant)), vec![], tx),
             Redemption::Unsaved { .. } => self.show_activity(Screen::Locked, tx),
             Redemption::Unconfirmed | Redemption::Rejected => {
                 self.stop_approval(Some(UNAVAILABLE), tx)

@@ -194,7 +194,7 @@ pub enum Link {
 }
 
 impl Link {
-    fn expires(self) -> Option<i64> {
+    pub fn expires(self) -> Option<i64> {
         match self {
             Self::Reachable(at) | Self::Unreachable(at) => Some(at),
             Self::Local | Self::Expired => None,
@@ -224,6 +224,19 @@ impl Machine {
             name,
             ..Self::default()
         }
+    }
+
+    pub fn restore(
+        name: String,
+        link_expires: Option<i64>,
+        at: i64,
+        threads: Vec<MainThread>,
+    ) -> Self {
+        let mut machine = Self::new(name);
+        machine.complete(at, threads);
+        machine.link = link_expires.map_or(Link::Local, Link::Unreachable);
+        machine.fail(Failure::Unavailable);
+        machine
     }
 
     pub fn link(&self) -> Link {
@@ -777,6 +790,22 @@ mod tests {
         assert_eq!(machine.state(NOW + 30_001), State::LastKnown(NOW + 30_000));
         machine.complete(NOW + 31_000, []);
         assert_eq!(machine.state(NOW + 31_000), State::Checked(NOW + 31_000));
+    }
+
+    #[test]
+    fn a_restored_check_is_last_known_until_a_complete_check_even_on_a_reachable_machine() {
+        let request = thread("cedar", "proof", AwaitingResponse, Some(NOW - HOUR));
+        let mut cedar = Machine::restore("Cedar".into(), Some(NOW + HOUR), NOW, vec![request]);
+        cedar.set_link(Link::Reachable(NOW + HOUR), NOW + 1);
+        cedar.start_check();
+        assert_eq!(cedar.state(NOW + 1), State::LastKnown(NOW));
+        assert_eq!(
+            next_change([&cedar], NOW + 1, Inactive::Hide),
+            Some(NOW + HOUR)
+        );
+        cedar.complete(NOW + 2, []);
+        assert_eq!(cedar.state(NOW + 2), State::Checked(NOW + 2));
+        assert!(cedar.threads(NOW + 2).is_empty());
     }
 
     #[test]
