@@ -3,6 +3,8 @@ use crate::activity::Screen;
 use rune::LocalTime;
 use std::time::UNIX_EPOCH;
 
+mod inactive;
+
 const NOW: i64 = 1_797_847_320_000;
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;

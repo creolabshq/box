@@ -88,6 +88,7 @@ pub fn window(app: &BoxApp, cx: &mut Cx<BoxApp>) -> El {
         Page::Base64 => editor(app, k).key("editor"),
         Page::Activity => activity::page(&app.activity, k, cx),
     };
+    let mut overlays = Vec::new();
     let mut window = row()
         .key("window")
         .w_full()
@@ -108,7 +109,7 @@ pub fn window(app: &BoxApp, cx: &mut Cx<BoxApp>) -> El {
                 .grow(1.)
                 .min_w(0.)
                 .h_full()
-                .child(header(app, k, compact, docked, inset))
+                .child(header(app, k, compact, docked, inset, &mut overlays))
                 .child(el().h(1.).w_full().fill(c.border_muted))
                 .child(content),
         );
@@ -137,7 +138,7 @@ pub fn window(app: &BoxApp, cx: &mut Cx<BoxApp>) -> El {
                 .child(panel),
         );
     }
-    window
+    window.children(overlays)
 }
 
 fn rail(app: &BoxApp, k: &Kit) -> El {
@@ -300,7 +301,14 @@ fn with_status(row: El, app: &BoxApp, k: &Kit) -> El {
         .child(el().size(6., 6.).radius(3.).fill(color).a11y_hidden())
 }
 
-fn header(app: &BoxApp, k: &Kit, compact: bool, docked: bool, inset: f32) -> El {
+fn header(
+    app: &BoxApp,
+    k: &Kit,
+    compact: bool,
+    docked: bool,
+    inset: f32,
+    overlays: &mut Vec<El>,
+) -> El {
     let c = &k.c;
     let title = match app.page {
         Page::Home => "Home",
@@ -328,13 +336,15 @@ fn header(app: &BoxApp, k: &Kit, compact: bool, docked: bool, inset: f32) -> El 
     if app.page == Page::Activity
         && matches!(&app.activity.screen, crate::activity::Screen::Connected(connection) if !connection.manage)
     {
-        return bar.child(
-            button(k, "refresh", "Refresh")
-                .size(32., 32.)
-                .help("Refresh")
-                .child(icon(&icons::REFRESH, 16.).color(c.text_base))
-                .on_press(BoxApp::refresh),
-        );
+        return bar
+            .child(
+                button(k, "refresh", "Refresh")
+                    .size(32., 32.)
+                    .help("Refresh")
+                    .child(icon(&icons::REFRESH, 16.).color(c.text_base))
+                    .on_press(BoxApp::refresh),
+            )
+            .child(activity::inactive_settings(&app.activity, k, overlays));
     }
     if app.page != Page::Base64 {
         return bar;
@@ -386,57 +396,63 @@ fn header(app: &BoxApp, k: &Kit, compact: bool, docked: bool, inset: f32) -> El 
         )
 }
 
-/// The Encode | Decode segments. ← and → move between them, and moving selects.
-fn direction(app: &BoxApp, k: &Kit) -> El {
-    let c = &k.c;
-    let segment = |direction| {
-        let (key, name, help) = match direction {
-            Direction::Encode => ("encode", "Encode", "Encode (⌘E)"),
-            Direction::Decode => ("decode", "Decode", "Decode (⌘D)"),
-        };
-        let on = app.direction == direction;
-        let segment = button(k, key, name)
-            .role("radio")
-            .checked(on)
-            .focus_selected(on)
-            .keyboard_focus_only()
-            .preserve_focus_on_press(true)
-            .help(help)
-            .h(28.)
-            .px(12.)
-            .radius(8.)
-            .child(text(name).font(k.ty.body_medium).color(if on {
-                c.text_base
-            } else {
-                c.text_muted
-            }))
-            .on_press(move |app: &mut BoxApp, tx: &mut Tx| app.set_direction(direction, tx));
-        if !on {
-            return segment;
-        }
-        let fill = if k.dark {
-            c.text_base.alpha(0.16)
-        } else {
-            c.bg_base
-        };
-        segment.fill(fill).box_shadow(Shadow {
-            y: 1.,
-            blur: 2.,
-            color: Color::BLACK.alpha(0.14),
-            ..Shadow::default()
-        })
-    };
+fn segments(k: &Kit, label: &'static str) -> El {
     row()
         .role("radiogroup")
-        .label("Direction")
+        .label(label)
         .focus_group()
         .focus_group_axis(FocusGroupAxis::Horizontal)
         .padding(2.)
         .gap(2.)
         .radius(k.radius.md)
-        .fill(c.bg_button_neutral)
-        .child(segment(Direction::Encode))
-        .child(segment(Direction::Decode))
+        .fill(k.c.bg_button_neutral)
+}
+
+fn segment(k: &Kit, key: &'static str, name: &'static str, selected: bool) -> El {
+    let c = &k.c;
+    let segment = button(k, key, name)
+        .role("radio")
+        .checked(selected)
+        .focus_selected(selected)
+        .h(28.)
+        .px(12.)
+        .radius(8.)
+        .child(text(name).font(k.ty.body_medium).color(if selected {
+            c.text_base
+        } else {
+            c.text_muted
+        }));
+    if !selected {
+        return segment;
+    }
+    let fill = if k.dark {
+        c.text_base.alpha(0.16)
+    } else {
+        c.bg_base
+    };
+    segment.fill(fill).box_shadow(Shadow {
+        y: 1.,
+        blur: 2.,
+        color: Color::BLACK.alpha(0.14),
+        ..Shadow::default()
+    })
+}
+
+fn direction(app: &BoxApp, k: &Kit) -> El {
+    let choice = |direction| {
+        let (key, name, help) = match direction {
+            Direction::Encode => ("encode", "Encode", "Encode (⌘E)"),
+            Direction::Decode => ("decode", "Decode", "Decode (⌘D)"),
+        };
+        segment(k, key, name, app.direction == direction)
+            .keyboard_focus_only()
+            .preserve_focus_on_press(true)
+            .help(help)
+            .on_press(move |app: &mut BoxApp, tx: &mut Tx| app.set_direction(direction, tx))
+    };
+    segments(k, "Direction")
+        .child(choice(Direction::Encode))
+        .child(choice(Direction::Decode))
 }
 
 fn home(app: &BoxApp, k: &Kit) -> El {

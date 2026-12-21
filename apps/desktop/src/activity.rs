@@ -1,10 +1,12 @@
 mod check;
 mod http;
+mod inactive;
 mod oauth;
 mod store;
 
 use crate::{BoxApp, Page};
 use box_core::activity::{Failure, Machine};
+use inactive::InactiveThreads;
 use rune::{Chord, ChordKey, ChordMod, KeyEvent, Tx, WakeKey, prefs::Prefs};
 use rune_http::{Scheme, Url};
 use std::{
@@ -75,6 +77,7 @@ pub struct Connection {
 
 pub struct Activity {
     pub screen: Screen,
+    pub inactive: InactiveThreads,
     pub server: Option<Server>,
     pub error: Option<&'static str>,
     attempt: Arc<()>,
@@ -109,6 +112,7 @@ impl Activity {
     ) -> Self {
         Self {
             screen: Screen::Picker,
+            inactive: InactiveThreads::load(&prefs),
             server: None,
             error: None,
             attempt: Arc::new(()),
