@@ -31,8 +31,10 @@ grants in the local Keychain. If Box cannot confirm revocation, revoke that
 edition’s entry in T3 Code under **Settings → Sharing & access**.
 
 Box restores access silently at launch. If Keychain needs permission,
-open **Agent activity** and select **Retry** to let macOS ask. Until
-then, Box leaves the saved grant in Keychain and pauses activity checks.
+open **Agent activity** and select **Retry**. If macOS asks, choose
+**Always Allow** to remember this app for the saved connection. Until
+you grant access, Box leaves the connection in Keychain and pauses
+activity checks. You still need to renew an expired T3 Code grant.
 
 ## See main threads across machines
 
@@ -197,8 +199,19 @@ open "target/Box Dev.app"
 ```
 
 The first build downloads the Rust toolchain and the locked dependencies.
-The resulting app needs only macOS. It uses a local ad hoc signature and the
-bundle ID `com.joancaron.box.dev`, separate from Box (`com.joancaron.box`).
+The resulting app needs only macOS. Its bundle ID is `com.joancaron.box.dev`,
+separate from Box (`com.joancaron.box`).
+
+Local builds use an ad hoc signature by default. To let Keychain recognize
+Box Dev across rebuilds, run `security find-identity -v -p codesigning`.
+Copy the 40-character fingerprint of your **Apple Development** certificate
+into `.box-dev-identity` at the repository root. Git ignores this file.
+Both `scripts/bundle` and `scripts/dev` use the selected identity and stop
+if it is unavailable. The first launch with this signature may need your
+approval in **Agent activity**.
+
+For hot reload, put the Rune CLI from the revision in `Cargo.lock` and
+`dioxus-cli` 0.7.10 (`dx`) on your PATH, then run `scripts/dev`.
 
 Click **Tools** in the left rail to open Base64. Type or paste into **Text**.
 Use **Copy result** or ⌘↩ to copy the full result. You can also select

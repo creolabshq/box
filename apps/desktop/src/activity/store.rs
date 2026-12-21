@@ -27,9 +27,19 @@ pub struct Store {
 
 pub enum Access {
     None,
-    Expired,
     Reconnect(Server),
     Active(Grant),
+}
+
+pub enum LoadError {
+    Locked,
+    CleanupPending,
+}
+
+impl From<()> for LoadError {
+    fn from(_: ()) -> Self {
+        Self::Locked
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -44,7 +54,7 @@ impl Store {
         pending: Option<Removal>,
         now: i64,
         interaction: Interaction,
-    ) -> Result<Access, ()> {
+    ) -> Result<Access, LoadError> {
         let _lock = KEYCHAIN.lock().map_err(|_| ())?;
         let _silent = if matches!(interaction, Interaction::Silent)
             && SecKeychain::user_interaction_allowed().map_err(|_| ())?
@@ -67,13 +77,15 @@ impl Store {
         }
         let expires = record["expires"].as_u64().unwrap_or(0);
         let token = record["token"].as_str().unwrap_or_default();
-        if pending == Some(Removal::Reconnect) {
+        if pending == Some(Removal::Reconnect)
+            || oauth::expiry_ms(expires) <= now
+            || !oauth::bearer(token)
+        {
             let value = to_vec(&json!({"server": server.address()})).map_err(|_| ())?;
-            self.credentials.write(self.service, Some(&value))?;
+            self.credentials
+                .write(self.service, Some(&value))
+                .map_err(|_| LoadError::CleanupPending)?;
             return Ok(Access::Reconnect(server));
-        }
-        if oauth::expiry_ms(expires) <= now || !oauth::bearer(token) {
-            return Ok(Access::Expired);
         }
         let revoke = server
             .endpoint(record["revoke"].as_str().ok_or(())?)

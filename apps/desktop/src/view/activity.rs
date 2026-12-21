@@ -143,7 +143,7 @@ pub fn page(activity: &Activity, k: &Kit, cx: &Cx<BoxApp>) -> El {
             .child(action(k, "retry", "Retry", true).on_press(BoxApp::retry_connection)),
         Screen::Locked => body.child(prompt(
             &icons::LOCK, "Keychain access needed",
-            "Box needs Keychain access to check your T3 Code connection. When you retry, macOS may ask for permission.",
+            "Choose Retry to access your saved T3 Code connection. If macOS asks, choose Always Allow to reconnect automatically next time.",
             action(k, "retry", "Retry", true).on_press(BoxApp::retry_connection),
         )),
         Screen::Connected(connection) => body

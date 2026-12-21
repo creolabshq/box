@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [features]
+hot = ["rune/hot"]
 distribution = []
 # Acceptance builds of Box Dev also read Rune's fault plans from `RUNE_UPDATE_FAULT_PLAN`.
 acceptance = ["rune-update/test-hooks"]

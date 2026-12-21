@@ -1,0 +1,16 @@
+#!/bin/bash
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+if [ ! -f .box-dev-identity ]; then
+    echo -
+    exit 0
+fi
+
+identity=$(cat .box-dev-identity)
+if ! [[ "$identity" =~ ^[0-9A-F]{40}$ ]] || ! /usr/bin/security find-identity -v -p codesigning |
+    awk -v id="$identity" '$2 == id && /"Apple Development: / { found=1 } END { exit !found }'; then
+    echo "Set .box-dev-identity to a valid Apple Development certificate fingerprint." >&2
+    exit 1
+fi
+echo "$identity"

@@ -23,7 +23,7 @@ use std::{
     thread,
 };
 pub use store::Credentials;
-use store::{Access, Interaction, Removal, Store};
+use store::{Access, Interaction, LoadError, Removal, Store};
 
 const TIMER: WakeKey = WakeKey::new(4);
 const VIEW: &str = "activityView";
@@ -304,19 +304,22 @@ impl BoxApp {
         self.load_connection(Interaction::UserInitiated, tx);
     }
 
+    fn record_removal(&mut self, removal: Removal) -> bool {
+        self.activity.pending_removal = Some(removal);
+        self.activity
+            .prefs
+            .set(KEEP_SERVER, &(removal == Removal::Reconnect))
+            .is_ok()
+            && self.activity.prefs.is_persistent()
+    }
+
     fn load_connection(&mut self, interaction: Interaction, tx: &mut Tx) {
         let store = self.activity.store.clone();
         let results = self.activity.results.clone();
         let launcher = self.activity.launcher.clone();
         let now = tx.unix_ms();
         let pending = self.activity.pending_removal;
-        let recorded = pending.is_none_or(|removal| {
-            self.activity
-                .prefs
-                .set(KEEP_SERVER, &(removal == Removal::Reconnect))
-                .is_ok()
-                && self.activity.prefs.is_persistent()
-        });
+        let recorded = pending.is_none_or(|removal| self.record_removal(removal));
         self.show_activity(Screen::Busy, tx);
         let erased = pending.is_none() || results.clear().is_ok();
         if !self.activity_task(
@@ -324,7 +327,9 @@ impl BoxApp {
                 let result = store.load(pending, now, interaction);
                 let (erased, saved) = match &result {
                     Ok(Access::Active(grant)) => (erased, results.load(grant, now, None).ok()),
-                    Ok(Access::None | Access::Reconnect(_)) if pending.is_none() => {
+                    Ok(Access::None | Access::Reconnect(_)) | Err(LoadError::CleanupPending)
+                        if pending.is_none() =>
+                    {
                         (results.clear().is_ok(), None)
                     }
                     _ => (erased, None),
@@ -336,6 +341,12 @@ impl BoxApp {
                 (result, erased, saved, handler)
             },
             move |app, (result, erased, saved, handler), tx| {
+                let recorded = match result {
+                    Err(LoadError::CleanupPending) if pending.is_none() => {
+                        app.record_removal(Removal::Reconnect)
+                    }
+                    _ => recorded,
+                };
                 if !erased || result.is_err() && !recorded {
                     return app.show_activity(Screen::CleanupFailed, tx);
                 }
@@ -360,16 +371,12 @@ impl BoxApp {
         }
     }
 
-    fn restored(&mut self, result: Result<Access, ()>, saved: Option<Saved>, tx: &mut Tx) {
+    fn restored(&mut self, result: Result<Access, LoadError>, saved: Option<Saved>, tx: &mut Tx) {
         self.activity.error = None;
         self.activity.reconnect = matches!(result, Ok(Access::Reconnect(_)));
         match result {
-            Err(()) => self.show_activity(Screen::Locked, tx),
+            Err(_) => self.show_activity(Screen::Locked, tx),
             Ok(Access::None) => self.show_activity(Screen::Picker, tx),
-            Ok(Access::Expired) => {
-                self.activity.pending_removal = Some(Removal::Reconnect);
-                self.restore_connection(tx);
-            }
             Ok(Access::Reconnect(server)) => {
                 self.activity.server = Some(server);
                 self.show_activity(Screen::Form, tx);

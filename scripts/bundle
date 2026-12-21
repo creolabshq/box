@@ -2,12 +2,17 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+identity=-
 case "${1:-dev}" in
     dev|acceptance)
         name="Box Dev"
         id=com.joancaron.box.dev
         features=""
-        if [ "${1:-dev}" = acceptance ]; then features=acceptance; fi
+        if [ "${1:-dev}" = acceptance ]; then
+            features=acceptance
+        else
+            identity=$(scripts/dev-identity)
+        fi
         ;;
     distribution)
         name=Box
@@ -55,5 +60,5 @@ cat >"$contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-codesign --force --sign - --options runtime --timestamp=none "$app"
+codesign --force --sign "$identity" --options runtime --timestamp=none "$app"
 echo "$app"

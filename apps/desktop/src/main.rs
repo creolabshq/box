@@ -2,11 +2,7 @@
 
 macro_rules! resource {
     ($path:literal) => {
-        include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../resources/",
-            $path
-        ))
+        include_bytes!(concat!(env!("BOX_RESOURCES"), "/", $path))
     };
 }
 

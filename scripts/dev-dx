@@ -1,0 +1,10 @@
+#!/bin/bash
+set -euo pipefail
+
+if [ "${1:-}" = serve ]; then
+    dir=$(dirname "$0")
+    set -- "$@" --apple-team-id="$BOX_DEV_SIGN_IDENTITY" \
+        --apple-entitlements="$dir/BoxDev.entitlements" \
+        --rustc-args="-Clink-arg=-Wl,-sectcreate,__TEXT,__info_plist,\"$dir/BoxDev.plist\""
+fi
+exec dx "$@"

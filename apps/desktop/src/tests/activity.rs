@@ -26,10 +26,12 @@ struct Vault {
     locked: AtomicBool,
     read_only: AtomicBool,
     needs_approval: AtomicBool,
+    reads: AtomicUsize,
 }
 
 impl Credentials for Vault {
     fn read(&self, service: &str) -> Result<Option<Vec<u8>>, ()> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
         if self.locked.load(Ordering::SeqCst)
             || self.needs_approval.load(Ordering::SeqCst)
                 && !security_framework::os::macos::keychain::SecKeychain::user_interaction_allowed()
@@ -510,6 +512,31 @@ fn relaunch_waits_for_explicit_keychain_approval_only_when_needed() {
     t3.check(&mut app, "dev-grant", json!([]), json!([]));
     assert!(app.find("manage").is_some());
     assert!(app.take_url_requests().is_empty());
+    drop(app);
+    vault.needs_approval.store(false, Ordering::SeqCst);
+    let mut app = desktop(DEV, &vault);
+    t3.check(&mut app, "dev-grant", json!([]), json!([]));
+    assert!(app.find("manage").is_some());
+}
+
+#[test]
+fn one_keychain_read_is_enough_to_clean_up_an_expired_grant_on_retry() {
+    let t3 = T3::new();
+    let vault = Arc::new(Vault::default());
+    let record = json!({"server":t3.address(),"expires":1,"token":"old-grant"});
+    vault
+        .write(DEV.1, Some(&rune_json::to_vec(&record).unwrap()))
+        .unwrap();
+    vault.needs_approval.store(true, Ordering::SeqCst);
+    let mut app = desktop(DEV, &vault);
+    assert_eq!(vault.reads.load(Ordering::SeqCst), 1);
+    click(&mut app, "retry");
+    wait(&mut app, |app| {
+        app.find("paste-mcp").or_else(|| app.find("retry"))
+    });
+    assert_eq!(vault.reads.load(Ordering::SeqCst), 2);
+    assert!(app.find_by_role("text", "Reconnect").is_ok());
+    assert!(t3.listener.accept().is_err());
 }
 
 #[test]
