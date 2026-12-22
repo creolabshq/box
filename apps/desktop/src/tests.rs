@@ -7,7 +7,7 @@ mod activity;
 fn open_tool() -> Runtime<BoxApp> {
     let mut app = super::app().headless_runtime((960., 640.), Env::default());
     app.frame(0.);
-    click(&mut app, "base64");
+    click(&mut app, "tools");
     assert!(app.state.input.focused);
     app
 }
@@ -75,14 +75,11 @@ fn the_picker_accepts_only_pasted_mcp_addresses_and_shows_the_server_before_appr
 }
 
 #[test]
-fn agent_activity_opens_from_overview_and_the_rail_without_the_tools_drawer() {
+fn agent_activity_opens_from_the_rail_without_the_tools_drawer() {
     let mut app = super::app().headless_runtime((960., 640.), Env::default());
     app.frame(0.);
     assert!(app.find_by_role("option", "Home").unwrap().item_selected);
-    let overview = app.find_by_role("text", "Overview").unwrap();
-    let activity = app.find_by_role("button", "Agent activity").unwrap();
-    assert!(activity.rect[1] > overview.rect[1]);
-    click(&mut app, "open-activity");
+    click(&mut app, "activity");
     assert!(app.find_by_role("button", "T3 Code").unwrap().focused);
     click(&mut app, "tools");
     app.paste("Field Guide");
@@ -96,8 +93,38 @@ fn agent_activity_opens_from_overview_and_the_rail_without_the_tools_drawer() {
     press(&mut app, Key::Enter);
     assert!(app.find_by_role("button", "T3 Code").unwrap().focused);
     click(&mut app, "home");
-    click(&mut app, "base64");
+    click(&mut app, "tools");
     assert_eq!(app.state.input.text, "Field Guide");
+}
+
+#[test]
+fn navigation_keeps_its_names_selection_and_focus_when_the_sidebar_collapses() {
+    let mut app = super::app().headless_runtime((1240., 720.), Env::default());
+    app.frame(0.);
+    app.focus_by_role("option", "Home");
+    press(&mut app, Key::Down);
+    for (width, labels) in [(1240., true), (460., false), (1240., true)] {
+        app.set_viewport((width, 500.), 1.);
+        app.frame(0.);
+        let tools = app.find_by_role("option", "Tools").unwrap();
+        assert!(tools.focused && tools.item_selected);
+        let nav = app.find_by_role("option", "Agent activity").unwrap();
+        assert_eq!(nav.rect[2] > 100., labels);
+        assert_eq!(
+            app.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("Agent activity")),
+            labels
+        );
+        let [x, _, w, _] = app.presented("copy").unwrap().0;
+        assert!(x + w <= width);
+    }
+    app.focus_by_role("option", "Base64");
+    for width in [960., 1160.] {
+        app.set_viewport((width, 500.), 1.);
+        app.frame(0.);
+        assert!(app.find_by_role("option", "Base64").unwrap().focused);
+    }
 }
 
 #[test]
@@ -129,7 +156,7 @@ fn arrows_select_in_place_and_activation_returns_to_the_input() {
 }
 
 #[test]
-fn both_tool_rows_report_an_error_that_appears_while_on_home() {
+fn the_drawer_reports_an_error_that_appears_while_on_home() {
     let mut app = open_tool();
     command(&mut app, Key::Command('d'));
     press(&mut app, Key::Text("Zg".into()));
@@ -139,10 +166,11 @@ fn both_tool_rows_report_an_error_that_appears_while_on_home() {
     press(&mut app, Key::Up);
     app.frame(1.);
     assert!(app.take_announcements().is_empty());
-    let status = Some("Contains input with an error");
-    assert_eq!(spoken(&app, "base64").1.as_deref(), status);
     press(&mut app, Key::Down);
-    assert_eq!(spoken(&app, "drawer-base64").1.as_deref(), status);
+    assert_eq!(
+        spoken(&app, "drawer-base64").1.as_deref(),
+        Some("Contains input with an error")
+    );
     let error = view::explain(Error::InvalidPadding);
     assert_eq!(
         app.take_announcements(),
@@ -219,14 +247,14 @@ fn appearance_follows_the_current_system_only_without_an_override() {
             app.frame(0.);
             let copy = app.find_by_role("button", "Copy result").unwrap();
             let dark = override_dark.unwrap_or(system_dark);
-            assert_eq!(copy.fill, view::theme::kit(dark).c.bg_accent);
+            assert_eq!(copy.fill, view::theme::kit(dark, false).c.bg_accent);
         }
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
-fn embedded_figtree_covers_both_subsets_at_every_weight() {
+fn embedded_geist_covers_interface_and_encoded_text_offline() {
     use rune::text::{FontConfig, TextSystem, decode_woff2};
     use view::theme::{FAMILIES, FONTS};
     let mut system = TextSystem::with_config(
@@ -235,16 +263,19 @@ fn embedded_figtree_covers_both_subsets_at_every_weight() {
             .families(FAMILIES.0, FAMILIES.1)
             .system_fonts(false),
     );
-    for (i, weight) in [400., 500., 600., 700.].into_iter().enumerate() {
-        let fonts = &FONTS[2 * i..2 * i + 2];
-        let style = rune::TextStyle::new(14., weight);
-        for (sample, bytes) in ["é", "Ł"].into_iter().zip(fonts) {
+    let k = view::theme::kit(false, false);
+    for (style, bytes) in [
+        (k.ty.body, FONTS[0]),
+        (k.ty.body_medium, FONTS[0]),
+        (k.ty.mono, FONTS[1]),
+    ] {
+        let decoded = decode_woff2(bytes).unwrap();
+        for sample in ["é", "Ł", "0"] {
             let layout = system.layout_rich(sample, &[], style, 1., None);
             let mut runs = layout.lines().flat_map(|line| line.glyph_runs());
             let run = runs.next().unwrap();
             assert_ne!(run.glyphs().next().unwrap().id, 0);
-            let decoded = decode_woff2(bytes).unwrap();
-            assert!(run.run().font().blob.data() == decoded, "{weight} {sample}");
+            assert!(run.run().font().blob.data() == decoded, "{sample}");
         }
     }
 }
@@ -258,21 +289,36 @@ fn accent_controls_keep_their_contrast_in_both_appearances() {
         let (a, b) = (fg.luminance(), bg.luminance());
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
     };
-    for dark in [false, true] {
-        let c = &view::theme::kit(dark).c;
+    for (dark, contrast_mode) in [(false, false), (true, false), (false, true), (true, true)] {
+        let c = &view::theme::kit(dark, contrast_mode).c;
         let selected = over(c.surface_weak, c.page);
-        for overlay in [Color::TRANSPARENT, c.hover, c.pressed] {
+        for overlay in [Color::TRANSPARENT, c.contrast_hover, c.contrast_pressed] {
             assert!(contrast(c.submit_fg, over(overlay, c.bg_accent)) >= 4.5);
+        }
+        for overlay in [Color::TRANSPARENT, c.hover, c.pressed] {
             assert!(contrast(c.text_accent, over(overlay, selected)) >= 4.5);
         }
-        let lanes = [c.page, c.bg_base].map(|under| over(c.bg_button_neutral, under));
-        let cards = [c.page, c.bg_base]
-            .into_iter()
-            .flat_map(|under| [c.hover, c.pressed].map(|overlay| over(overlay, under)));
-        for surface in [c.page, c.bg_base].into_iter().chain(lanes).chain(cards) {
+        let surfaces = [
+            c.page,
+            c.bg_base,
+            c.surface_base,
+            c.surface_raised,
+            c.surface_weak,
+        ];
+        for surface in surfaces.into_iter().flat_map(|under| {
+            [Color::TRANSPARENT, c.hover, c.pressed].map(|overlay| over(overlay, under))
+        }) {
             assert!(contrast(c.border_focus, surface) >= 3.);
-            assert!(contrast(c.text_muted, surface) >= 4.5);
-            assert!(contrast(c.danger.fg, surface) >= 4.5);
+            for ink in [
+                c.text_muted,
+                c.text_faint,
+                c.danger.fg,
+                c.success.fg,
+                c.info.fg,
+                c.warning.fg,
+            ] {
+                assert!(contrast(ink, surface) >= 4.5, "{ink:?} on {surface:?}");
+            }
         }
     }
 }
@@ -280,7 +326,7 @@ fn accent_controls_keep_their_contrast_in_both_appearances() {
 #[test]
 fn disabled_copy_dims_the_entire_button_in_both_appearances() {
     let mut app = open_tool();
-    for (dark, accent) in [(false, 0xff5015), (true, 0xff632a)] {
+    for (dark, accent) in [(false, 0x0a0a0a), (true, 0xf9fbff)] {
         app.set_system_dark(dark);
         app.frame(0.);
         app.settle_all();
@@ -339,7 +385,8 @@ fn drawer_docks_at_640_and_overlays_only_the_page_at_639() {
     );
     click(&mut app, "toggle-drawer");
     click(&mut app, "home");
-    assert!(app.find("base64").is_some());
+    assert!(app.find_by_role("option", "Home").unwrap().item_selected);
+    assert!(app.find("drawer").is_none());
 }
 
 fn settle(app: &mut Runtime<BoxApp>) {
@@ -379,6 +426,34 @@ fn paste_over_selection_preserves_bytes_and_undo() {
     command(&mut app, Key::Command('z'));
     settle(&mut app);
     assert_eq!(app.state.result.text, "QQBC");
+}
+
+#[test]
+fn segment_selection_glides_on_click_and_lands_at_once_with_keys_or_reduced_motion() {
+    let mut app = open_tool();
+    let rect = |app: &Runtime<BoxApp>, key: &str| app.presented(key).unwrap().0;
+    let selection = |app: &Runtime<BoxApp>| rect(app, "Direction-pill");
+    let start = rect(&app, "encode");
+    let end = rect(&app, "decode");
+    assert_eq!(selection(&app), start);
+    command(&mut app, Key::Command('d'));
+    assert_eq!(selection(&app), end);
+    command(&mut app, Key::Command('e'));
+    assert_eq!(selection(&app), start);
+    click(&mut app, "decode");
+    app.frame(0.06);
+    let mid = selection(&app);
+    assert!(start[0] < mid[0] && mid[0] < end[0], "{mid:?}");
+    assert!(mid[2] > start[2]);
+    app.frame(1.);
+    assert_eq!(selection(&app), end);
+    app.focus_by_role("radio", "Decode");
+    press(&mut app, Key::Left);
+    assert_eq!(selection(&app), start);
+    app.set_system_reduced_motion(true);
+    app.frame(0.);
+    click(&mut app, "decode");
+    assert_eq!(selection(&app), end);
 }
 
 #[test]
@@ -483,7 +558,7 @@ fn errors_wait_for_a_typing_pause_but_not_for_a_paste() {
 }
 
 #[test]
-fn home_keeps_the_session_and_shows_its_status() {
+fn home_keeps_the_base64_session() {
     let mut app = open_tool();
     command(&mut app, Key::Command('d'));
     press(&mut app, Key::Text("Zg".into()));
@@ -495,11 +570,7 @@ fn home_keeps_the_session_and_shows_its_status() {
     click(&mut app, "home");
     app.frame(1.);
     assert!(app.take_announcements().is_empty());
-    assert_eq!(
-        spoken(&app, "base64").1.as_deref(),
-        Some("Contains input with an error")
-    );
-    click(&mut app, "base64");
+    click(&mut app, "tools");
     assert_eq!(app.state.input.text, "Zg");
     assert_eq!((app.state.input.anchor, app.state.input.focus), caret);
     assert_eq!(app.state.direction, Direction::Decode);
@@ -511,15 +582,14 @@ fn home_keeps_the_session_and_shows_its_status() {
         [(padding.into(), LiveRegion::Assertive)]
     );
     click(&mut app, "home");
-    click(&mut app, "base64");
+    click(&mut app, "tools");
     assert!(app.take_announcements().is_empty());
 
     press(&mut app, Key::End);
     press(&mut app, Key::Text("==".into()));
     settle(&mut app);
     click(&mut app, "home");
-    assert_eq!(spoken(&app, "base64").1.as_deref(), Some("Contains input"));
-    click(&mut app, "base64");
+    click(&mut app, "tools");
     assert_eq!(app.state.result.text, "f");
 }
 

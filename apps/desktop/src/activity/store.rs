@@ -3,7 +3,15 @@ use super::{
     oauth::{self, Grant},
 };
 use rune_json::{json, to_vec};
-use std::sync::Arc;
+use security_framework::os::macos::keychain::SecKeychain;
+use std::sync::{Arc, Mutex};
+
+static KEYCHAIN: Mutex<()> = Mutex::new(());
+
+pub enum Interaction {
+    Silent,
+    UserInitiated,
+}
 
 pub trait Credentials: Send + Sync {
     fn read(&self, service: &str) -> Result<Option<Vec<u8>>, ()>;
@@ -19,9 +27,19 @@ pub struct Store {
 
 pub enum Access {
     None,
-    Expired,
     Reconnect(Server),
     Active(Grant),
+}
+
+pub enum LoadError {
+    Locked,
+    CleanupPending,
+}
+
+impl From<()> for LoadError {
+    fn from(_: ()) -> Self {
+        Self::Locked
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -31,7 +49,20 @@ pub enum Removal {
 }
 
 impl Store {
-    pub fn load(&self, pending: Option<Removal>, now: i64) -> Result<Access, ()> {
+    pub fn load(
+        &self,
+        pending: Option<Removal>,
+        now: i64,
+        interaction: Interaction,
+    ) -> Result<Access, LoadError> {
+        let _lock = KEYCHAIN.lock().map_err(|_| ())?;
+        let _silent = if matches!(interaction, Interaction::Silent)
+            && SecKeychain::user_interaction_allowed().map_err(|_| ())?
+        {
+            Some(SecKeychain::disable_user_interaction().map_err(|_| ())?)
+        } else {
+            None
+        };
         if pending == Some(Removal::Disconnect) {
             self.credentials.write(self.service, None)?;
             return Ok(Access::None);
@@ -46,13 +77,15 @@ impl Store {
         }
         let expires = record["expires"].as_u64().unwrap_or(0);
         let token = record["token"].as_str().unwrap_or_default();
-        if pending == Some(Removal::Reconnect) {
+        if pending == Some(Removal::Reconnect)
+            || oauth::expiry_ms(expires) <= now
+            || !oauth::bearer(token)
+        {
             let value = to_vec(&json!({"server": server.address()})).map_err(|_| ())?;
-            self.credentials.write(self.service, Some(&value))?;
+            self.credentials
+                .write(self.service, Some(&value))
+                .map_err(|_| LoadError::CleanupPending)?;
             return Ok(Access::Reconnect(server));
-        }
-        if oauth::expiry_ms(expires) <= now || !oauth::bearer(token) {
-            return Ok(Access::Expired);
         }
         let revoke = server
             .endpoint(record["revoke"].as_str().ok_or(())?)
@@ -66,6 +99,7 @@ impl Store {
     }
 
     pub fn save(&self, grant: &Grant) -> Result<(), ()> {
+        let _lock = KEYCHAIN.lock().map_err(|_| ())?;
         let record = json!({
             "server": grant.server.address(),
             "token": &grant.token,

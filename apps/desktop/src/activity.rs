@@ -8,7 +8,7 @@ mod schedule;
 mod store;
 
 use crate::{BoxApp, Page};
-use box_core::activity::MainThread;
+use box_core::activity::{Lane, MainThread};
 use inactive::InactiveThreads;
 pub use launch::Launcher;
 use results::{Results, Saved};
@@ -23,7 +23,7 @@ use std::{
     thread,
 };
 pub use store::Credentials;
-use store::{Access, Removal, Store};
+use store::{Access, Interaction, LoadError, Removal, Store};
 
 const TIMER: WakeKey = WakeKey::new(4);
 const VIEW: &str = "activityView";
@@ -83,6 +83,10 @@ pub enum View {
 }
 
 impl View {
+    fn includes(self, lane: Lane) -> bool {
+        self == Self::Kanban || matches!(lane, Lane::Status(_))
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Kanban => "Kanban",
@@ -192,6 +196,10 @@ impl Activity {
         self.store.name
     }
 
+    pub fn removal_pending(&self) -> bool {
+        self.pending_removal.is_some()
+    }
+
     pub fn set_view(&mut self, view: View, tx: &mut Tx) {
         if self.view != view || self.view_unsaved {
             self.view = view;
@@ -201,11 +209,25 @@ impl Activity {
         let target = tx
             .focused()
             .filter(|_| tx.focus_within("main-threads"))
+            .filter(|key| {
+                let Screen::Connected(connection) = &self.screen else {
+                    return false;
+                };
+                let now = tx.unix_ms();
+                connection
+                    .machines()
+                    .flat_map(|m| m.threads(now))
+                    .any(|thread| {
+                        thread
+                            .lane(now, self.inactive.filter)
+                            .is_some_and(|lane| view.includes(lane))
+                            && entry_key(thread) == *key
+                    })
+            })
             .unwrap_or(view.key())
             .to_owned();
         tx.focus(&target, tx.focus_visible());
         tx.scroll_into_view(target);
-        tx.instant();
     }
 
     fn update_direct_link(&mut self, handler: Option<String>) {
@@ -279,26 +301,39 @@ impl Activity {
 
 impl BoxApp {
     pub fn restore_connection(&mut self, tx: &mut Tx) {
+        self.load_connection(Interaction::Silent, tx);
+    }
+
+    pub fn retry_connection(&mut self, tx: &mut Tx) {
+        self.load_connection(Interaction::UserInitiated, tx);
+    }
+
+    fn record_removal(&mut self, removal: Removal) -> bool {
+        self.activity.pending_removal = Some(removal);
+        self.activity
+            .prefs
+            .set(KEEP_SERVER, &(removal == Removal::Reconnect))
+            .is_ok()
+            && self.activity.prefs.is_persistent()
+    }
+
+    fn load_connection(&mut self, interaction: Interaction, tx: &mut Tx) {
         let store = self.activity.store.clone();
         let results = self.activity.results.clone();
         let launcher = self.activity.launcher.clone();
         let now = tx.unix_ms();
         let pending = self.activity.pending_removal;
-        let recorded = pending.is_none_or(|removal| {
-            self.activity
-                .prefs
-                .set(KEEP_SERVER, &(removal == Removal::Reconnect))
-                .is_ok()
-                && self.activity.prefs.is_persistent()
-        });
+        let recorded = pending.is_none_or(|removal| self.record_removal(removal));
         self.show_activity(Screen::Busy, tx);
         let erased = pending.is_none() || results.clear().is_ok();
         if !self.activity_task(
             move |_| {
-                let result = store.load(pending, now);
+                let result = store.load(pending, now, interaction);
                 let (erased, saved) = match &result {
                     Ok(Access::Active(grant)) => (erased, results.load(grant, now, None).ok()),
-                    Ok(Access::None | Access::Reconnect(_)) if pending.is_none() => {
+                    Ok(Access::None | Access::Reconnect(_)) | Err(LoadError::CleanupPending)
+                        if pending.is_none() =>
+                    {
                         (results.clear().is_ok(), None)
                     }
                     _ => (erased, None),
@@ -310,6 +345,12 @@ impl BoxApp {
                 (result, erased, saved, handler)
             },
             move |app, (result, erased, saved, handler), tx| {
+                let recorded = match result {
+                    Err(LoadError::CleanupPending) if pending.is_none() => {
+                        app.record_removal(Removal::Reconnect)
+                    }
+                    _ => recorded,
+                };
                 if !erased || result.is_err() && !recorded {
                     return app.show_activity(Screen::CleanupFailed, tx);
                 }
@@ -334,16 +375,12 @@ impl BoxApp {
         }
     }
 
-    fn restored(&mut self, result: Result<Access, ()>, saved: Option<Saved>, tx: &mut Tx) {
+    fn restored(&mut self, result: Result<Access, LoadError>, saved: Option<Saved>, tx: &mut Tx) {
         self.activity.error = None;
         self.activity.reconnect = matches!(result, Ok(Access::Reconnect(_)));
         match result {
-            Err(()) => self.show_activity(Screen::Locked, tx),
+            Err(_) => self.show_activity(Screen::Locked, tx),
             Ok(Access::None) => self.show_activity(Screen::Picker, tx),
-            Ok(Access::Expired) => {
-                self.activity.pending_removal = Some(Removal::Reconnect);
-                self.restore_connection(tx);
-            }
             Ok(Access::Reconnect(server)) => {
                 self.activity.server = Some(server);
                 self.show_activity(Screen::Form, tx);
@@ -389,7 +426,13 @@ impl BoxApp {
         if revoke.is_some() {
             self.activity.begin_grant_request();
         }
-        self.restore_connection(tx);
+        self.load_connection(
+            match removal {
+                Removal::Disconnect => Interaction::UserInitiated,
+                Removal::Reconnect => Interaction::Silent,
+            },
+            tx,
+        );
         if let Some(grant) = revoke
             && !Self::background(
                 self.handle.clone(),
@@ -451,9 +494,13 @@ impl BoxApp {
         if !connection.direct_link {
             return;
         }
-        let Some((label, thread)) =
-            connection.thread(machine, id, tx.unix_ms(), self.activity.inactive.filter)
-        else {
+        let Some((label, thread)) = connection.thread(
+            machine,
+            id,
+            tx.unix_ms(),
+            self.activity.inactive.filter,
+            self.activity.view,
+        ) else {
             return;
         };
         connection.rejected = if verified && self.activity.launcher.open(&thread.route()) {

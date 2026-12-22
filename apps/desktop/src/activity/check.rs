@@ -2,7 +2,10 @@ use super::{
     http::{self, Reply},
     oauth::{self, Grant},
 };
-use box_core::activity::{Failure, Link, MainThread, Status, snooze, subagent};
+use box_core::activity::{
+    Failure, Link, MainThread, Project, PullRequest, PullState, Status, ThreadGroup, snooze,
+    subagent,
+};
 use rune_json::{Value, json};
 use rune_time::CivilDateTime;
 use std::{
@@ -139,7 +142,7 @@ pub fn read(
     let mut projects = HashMap::new();
     pages(&mut call, "t3_project_list", json!({}), "projects", |row| {
         if let (Some(id), Some(title)) = (row["id"].as_str(), row["title"].as_str()) {
-            projects.insert(id.to_owned(), title.to_owned());
+            projects.insert(id.to_owned(), project(title, &row["projectIcon"]));
         }
     })?;
     let mut threads = Vec::new();
@@ -177,10 +180,74 @@ fn pages(
     }
 }
 
+pub(super) fn project(title: &str, icon: &Value) -> Project {
+    let mark = match icon["kind"].as_str() {
+        Some("monogram") => icon["text"].as_str(),
+        Some("emoji") => icon["emoji"].as_str(),
+        Some("lucide") => icon["monogramText"]
+            .as_str()
+            .or_else(|| icon["monogram"].as_str()),
+        _ => None,
+    };
+    Project {
+        title: title.to_owned(),
+        mark: mark
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.chars().count() <= 8)
+            .map(str::to_owned),
+        color: icon["color"]
+            .as_str()
+            .filter(|s| s.len() <= 8 && s.bytes().all(|b| b.is_ascii_lowercase()))
+            .map(str::to_owned),
+    }
+}
+
+pub(super) fn group(row: &Value) -> Option<ThreadGroup> {
+    let id = row["id"].as_str()?.trim();
+    let name = row["name"].as_str()?.trim();
+    (!id.is_empty() && !name.is_empty()).then(|| ThreadGroup {
+        id: id.to_owned(),
+        name: name.to_owned(),
+    })
+}
+
+pub(super) fn provider(id: &Value) -> Option<&'static str> {
+    match id.as_str()? {
+        "codex" => Some("codex"),
+        "claudeAgent" => Some("claudeAgent"),
+        "gemini" => Some("gemini"),
+        "opencode" => Some("opencode"),
+        _ => None,
+    }
+}
+
+pub(super) fn pull_requests(row: &Value) -> Vec<PullRequest> {
+    let parse = |pr: &Value| {
+        let number = pr["number"].as_u64().filter(|n| *n > 0)?;
+        let state = match pr["state"].as_str() {
+            Some("open") => PullState::Open,
+            Some("merged") => PullState::Merged,
+            Some("closed") => PullState::Closed,
+            _ => PullState::Unknown,
+        };
+        Some(PullRequest { number, state })
+    };
+    let mut prs: Vec<_> = row["pullRequests"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(parse)
+        .collect();
+    if prs.is_empty() {
+        prs.extend(parse(&row["linkedPullRequest"]));
+    }
+    prs
+}
+
 fn main_thread(
     machine: &str,
     row: &Value,
-    projects: &HashMap<String, String>,
+    projects: &HashMap<String, Project>,
 ) -> Option<MainThread> {
     let id = row["threadId"].as_str().filter(|id| !id.is_empty())?;
     let delegated = row.get("delegatedFrom").is_some_and(|from| !from.is_null());
@@ -205,6 +272,15 @@ fn main_thread(
             .as_str()
             .and_then(|project| projects.get(project))
             .cloned(),
+        group: group(&row["group"]),
+        provider: provider(&row["providerInstanceId"]),
+        pull_requests: pull_requests(row),
+        subagents: row["pendingBackgroundTasks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|task| task["kind"].as_str() == Some("subagent"))
+            .count(),
         status,
         wait,
         settled: row["settled"].as_bool() == Some(true),

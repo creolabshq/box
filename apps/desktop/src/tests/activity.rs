@@ -25,11 +25,18 @@ struct Vault {
     items: Mutex<HashMap<String, Vec<u8>>>,
     locked: AtomicBool,
     read_only: AtomicBool,
+    needs_approval: AtomicBool,
+    reads: AtomicUsize,
 }
 
 impl Credentials for Vault {
     fn read(&self, service: &str) -> Result<Option<Vec<u8>>, ()> {
-        if self.locked.load(Ordering::SeqCst) {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        if self.locked.load(Ordering::SeqCst)
+            || self.needs_approval.load(Ordering::SeqCst)
+                && !security_framework::os::macos::keychain::SecKeychain::user_interaction_allowed()
+                    .unwrap()
+        {
             return Err(());
         }
         Ok(self.items.lock().unwrap().get(service).cloned())
@@ -489,6 +496,51 @@ fn approval_saves_only_this_editions_grant_and_reuses_it_on_relaunch() {
 }
 
 #[test]
+fn relaunch_waits_for_explicit_keychain_approval_only_when_needed() {
+    let t3 = T3::new();
+    let vault = Arc::new(Vault::default());
+    let mut app = desktop(DEV, &vault);
+    issue(t3.exchange(&mut app, DEV.0), "dev-grant");
+    t3.check(&mut app, "dev-grant", json!([]), json!([]));
+    drop(app);
+
+    vault.needs_approval.store(true, Ordering::SeqCst);
+    let mut app = desktop(DEV, &vault);
+    assert!(app.find_by_role("text", "Keychain access needed").is_ok());
+    assert!(app.find("retry").is_some());
+    assert!(t3.listener.accept().is_err());
+    press(&mut app, Key::Enter);
+    t3.check(&mut app, "dev-grant", json!([]), json!([]));
+    assert!(app.find("manage").is_some());
+    assert!(app.take_url_requests().is_empty());
+    drop(app);
+    vault.needs_approval.store(false, Ordering::SeqCst);
+    let mut app = desktop(DEV, &vault);
+    t3.check(&mut app, "dev-grant", json!([]), json!([]));
+    assert!(app.find("manage").is_some());
+}
+
+#[test]
+fn one_keychain_read_is_enough_to_clean_up_an_expired_grant_on_retry() {
+    let t3 = T3::new();
+    let vault = Arc::new(Vault::default());
+    let record = json!({"server":t3.address(),"expires":1,"token":"old-grant"});
+    vault
+        .write(DEV.1, Some(&rune_json::to_vec(&record).unwrap()))
+        .unwrap();
+    vault.needs_approval.store(true, Ordering::SeqCst);
+    let mut app = desktop(DEV, &vault);
+    assert_eq!(vault.reads.load(Ordering::SeqCst), 1);
+    click(&mut app, "retry");
+    wait(&mut app, |app| {
+        app.find("paste-mcp").or_else(|| app.find("retry"))
+    });
+    assert_eq!(vault.reads.load(Ordering::SeqCst), 2);
+    assert!(app.find_by_role("text", "Reconnect").is_ok());
+    assert!(t3.listener.accept().is_err());
+}
+
+#[test]
 fn keychain_errors_offer_retry_and_an_unsaved_grant_is_revoked() {
     let t3 = T3::new();
     let vault = Arc::new(Vault::default());
@@ -732,6 +784,9 @@ fn a_disconnect_interrupted_by_keychain_lock_cannot_restore_the_grant_on_relaunc
     drop(revoke);
     let state = std::fs::read_to_string(&path).unwrap();
     assert!(!state.contains("dev-grant") && !state.contains(&t3.origin));
+    let app = desktop_with_prefs(DEV, &vault, Prefs::at(&path));
+    assert!(app.find_by_role("text", "Finish removing access").is_ok());
+    drop(app);
     vault.locked.store(false, Ordering::SeqCst);
     let app = desktop_with_prefs(DEV, &vault, Prefs::at(&path));
     assert!(app.find("t3").is_some());

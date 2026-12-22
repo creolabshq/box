@@ -1,0 +1,15 @@
+#!/bin/bash
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+export BOX_RESOURCES="$PWD/resources"
+identity=$(scripts/dev-identity)
+if [ "$identity" != - ]; then
+    export BOX_DEV_SIGN_IDENTITY="$identity"
+    export RUNE_DX="$PWD/scripts/dev-dx"
+fi
+
+exec rune dev --manifest-path apps/desktop/Cargo.toml --mode hot \
+    --patch 'src/view.rs' --patch 'src/view/**/*.rs' \
+    --patch 'src/activity.rs' --patch 'src/activity/**/*.rs' \
+    --patch 'src/appearance.rs' --patch 'src/updates.rs' "$@"

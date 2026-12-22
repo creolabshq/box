@@ -312,8 +312,10 @@ fn the_board_shows_each_main_thread_on_this_mac_once_in_status_order() {
             .collect::<Vec<_>>(),
         [
             "Awaiting response, 1 current",
-            "In progress, 1 current",
+            "Working, 1 current",
             "Waiting, 2 current",
+            "Snoozed, 1 current",
+            "Settled, 1 current",
             "Failed, 1 current",
             "Completed, 2 current",
             "Idle, 1 current",
@@ -342,6 +344,18 @@ fn the_board_shows_each_main_thread_on_this_mac_once_in_status_order() {
             format!(
                 "Hold the frequency. Waiting. Reason unknown. Pocket Radio, This Mac. Last activity {}. Open in T3 Code",
                 when(NOW - HOUR)
+            ),
+            card(
+                "Approve the cover",
+                &format!("Snoozed until {}. Awaiting response", when(NOW + HOUR)),
+                "Almanac",
+                Some(NOW - HOUR)
+            ),
+            card(
+                "Archive the proofs",
+                "Settled. Completed",
+                "Almanac",
+                Some(NOW - HOUR)
             ),
             card("Sort the glossary", "Failed", "Almanac", None),
             card("Print the atlas", "Completed", "Almanac", Some(NOW - HOUR)),
@@ -694,32 +708,13 @@ fn cards_and_rows_are_reachable_by_keyboard_in_both_appearances_and_widths() {
     wait(&mut app, |app| (cards(app).len() == 4).then_some(()));
     let order = cards(&app);
     let side_by_side = lanes(&app);
-    assert!(side_by_side.windows(2).all(|pair| {
-        let ([x1, y1, ..], [x2, y2, ..]) = (pair[0].1, pair[1].1);
-        x2 > x1 && y1 == y2
-    }));
-
-    app.set_viewport((600., 440.), 1.);
-    app.frame(0.);
-    let wrapped = lanes(&app);
-    assert_eq!(wrapped[0].1[1], wrapped[1].1[1]);
-    assert!(wrapped[2].1[1] > wrapped[1].1[1]);
-    app.focus_by_role("button", &order[1]);
-    press(&mut app, Key::Right);
-    assert_eq!(focused(&app), order[1]);
-    press(&mut app, Key::Down);
-    press(&mut app, Key::Left);
-    assert_eq!(focused(&app), order[2]);
-    press(&mut app, Key::Right);
-    assert_eq!(focused(&app), order[2]);
-    press(&mut app, Key::Up);
-    press(&mut app, Key::Left);
-    assert_eq!(focused(&app), order[0]);
+    assert_eq!(side_by_side[3].0, "Snoozed, 0 current");
+    assert_eq!(side_by_side[4].0, "Settled, 0 current");
 
     app.set_titlebar_inset(100.);
     for dark in [false, true] {
         app.set_system_dark(dark);
-        for (width, height) in [(960., 640.), (460., 400.)] {
+        for (width, height) in [(1160., 740.), (960., 640.), (460., 400.)] {
             app.set_viewport((width, height), 1.);
             app.frame(0.);
             for view in ["Kanban", "List"] {
@@ -735,10 +730,10 @@ fn cards_and_rows_are_reachable_by_keyboard_in_both_appearances_and_widths() {
                         button.rect
                     );
                 }
-                if view == "Kanban" && width == 460. {
+                if view == "Kanban" {
                     assert!(lanes(&app).windows(2).all(|pair| {
-                        let ([x1, y1, ..], [x2, y2, ..]) = (pair[0].1, pair[1].1);
-                        x1 == x2 && y2 > y1
+                        let ([x1, y1, w, _], [x2, y2, ..]) = (pair[0].1, pair[1].1);
+                        x2 >= x1 + w && y1 == y2
                     }));
                 }
                 let elements = app.elements();
@@ -749,7 +744,9 @@ fn cards_and_rows_are_reachable_by_keyboard_in_both_appearances_and_widths() {
                         .unwrap();
                     let [x, _, w, _] = label.rect;
                     assert!(
-                        x + w <= width && !label.text_cut && label.text_size.unwrap()[0] <= w + 1.,
+                        (view == "Kanban" || x + w <= width)
+                            && !label.text_cut
+                            && label.text_size.unwrap()[0] <= w + 1.,
                         "{value} {:?} {:?}",
                         label.rect,
                         label.text_size
@@ -761,15 +758,25 @@ fn cards_and_rows_are_reachable_by_keyboard_in_both_appearances_and_widths() {
                     "Kanban",
                     "List",
                     "Awaiting response",
-                    "In progress",
+                    if view == "Kanban" {
+                        "Working"
+                    } else {
+                        "In progress"
+                    },
                     "Waiting",
                     "Direct link unavailable",
                 ] {
                     assert!(rect(label)[2] > 0.);
                 }
-                if view == "List" && width == 460. {
-                    assert!(rect("Almanac · This Mac")[1] > rect("Review the print proof")[1]);
-                }
+                let title = rect("Review the print proof");
+                assert!(rect("Almanac")[1] < title[1]);
+                assert_eq!(rect("2m")[1], rect("Almanac")[1]);
+                let card = app.find_by_role("button", &order[0]).unwrap().rect;
+                assert!(elements.iter().any(|e| {
+                    e.text.as_deref() == Some("This Mac")
+                        && e.rect[1] > title[1]
+                        && e.rect[1] < card[1] + card[3]
+                }));
                 let manage = app.find("manage").unwrap();
                 app.focus_by_role("button", "Manage connection");
                 app.frame(0.);
@@ -785,7 +792,8 @@ fn cards_and_rows_are_reachable_by_keyboard_in_both_appearances_and_widths() {
                         "{view} {width} {label}"
                     );
                     assert!(
-                        entry.visible[3] >= entry.rect[3] - 1.,
+                        entry.visible[2] >= entry.rect[2] - 1.
+                            && entry.visible[3] >= entry.rect[3] - 1.,
                         "{view} {width} {label} {:?} {:?}",
                         entry.rect,
                         entry.visible
@@ -799,18 +807,23 @@ fn cards_and_rows_are_reachable_by_keyboard_in_both_appearances_and_widths() {
                     app.settle_all();
                     let target = app.find_by_role("button", &order[3]).unwrap();
                     assert!(
-                        target.focused && target.visible[3] >= target.rect[3] - 1.,
+                        target.focused
+                            && target.visible[2] >= target.rect[2] - 1.
+                            && target.visible[3] >= target.rect[3] - 1.,
                         "{view} {:?} {:?}",
                         target.rect,
                         target.visible
                     );
                     click(&mut app, &view.to_lowercase());
                 }
-                if view == "Kanban" && width == 960. {
+                if view == "Kanban" {
                     press(&mut app, Key::Left);
                     assert_eq!(focused(&app), order[1]);
                     press(&mut app, Key::Right);
                     assert_eq!(focused(&app), order[2]);
+                    app.settle_all();
+                    let entry = app.find_by_role("button", &order[2]).unwrap();
+                    assert!(entry.visible[2] >= entry.rect[2] - 1.);
                     press(&mut app, Key::Down);
                 }
                 for label in order[..3].iter().rev() {

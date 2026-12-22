@@ -20,7 +20,7 @@ installed version. You can also open Box directly from the disk image.
 ## Connect to T3 Code
 
 1. In T3 Code on this Mac, open **Settings → Sharing & access** and copy the MCP URL.
-2. In Box, open **Agent activity** from Home or the left rail. Choose
+2. In Box, open **Agent activity** from the left rail. Choose
    **T3 Code** and **Paste MCP URL**. Check that the server belongs to this Mac.
 3. Select **Continue in T3 Code** and approve access in your browser.
    **Read only** is sufficient. You can keep using Base64 during approval.
@@ -29,6 +29,12 @@ Open **Manage connection** to see the server and expiry date or to
 **Disconnect**. Access lasts up to 30 days. Box and Box Dev store separate
 grants in the local Keychain. If Box cannot confirm revocation, revoke that
 edition’s entry in T3 Code under **Settings → Sharing & access**.
+
+Box restores access silently at launch. If Keychain needs permission,
+open **Agent activity** and select **Retry**. If macOS asks, choose
+**Always Allow** to remember this app for the saved connection. Until
+you grant access, Box leaves the connection in Keychain and pauses
+activity checks. You still need to renew an expired T3 Code grant.
 
 ## See main threads across machines
 
@@ -40,17 +46,35 @@ Box starts in Kanban. Box and Box Dev each remember your last choice.
 With the view switch in focus, use Left and Right to change views. Press
 Down or Return to reach the last thread you focused in this session, or
 the first available thread. Use Up and Down to move through threads and
-Left and Right to move between adjacent columns. Escape dismisses a launch
-error or returns focus to the switch.
+Left and Right to move between populated columns. Escape dismisses a
+launch error or returns focus to the switch.
 
-**Awaiting response** comes first. Each card or row shows the title,
-project, machine, any wait reason and the main thread’s last activity.
-Box hides snoozed main threads until the snooze ends. Requests, work in
-progress and waits then take priority over age and settlement. Box hides
-settled inactive main threads and all subagents.
+Kanban keeps the columns in one row. Scroll horizontally to see more
+columns or vertically to see more threads. Use a trackpad or mouse wheel,
+or drag the scroll bars at the bottom and right. Each bar stays visible
+while its content overflows.
+
+**Awaiting response** comes first. Each row shows the project above the
+thread title and the machine below it. The last line also shows the agent
+provider, active subagent count and linked pull requests when available.
+For more than two pull requests, **+N** shows the total.
+
+List keeps threads in the same T3 Code group together under a shared
+heading. Kanban does this within each status column. Grouped threads use
+the project icon beside the title. Hover over a thread for the full title,
+project, status, exact activity time and pull request details.
+
+Kanban keeps **Working**, **Snoozed** and **Settled** visible even when
+empty. Working shows queued and running threads. Snoozed shows the wake
+time when available. When the snooze ends, Box moves the thread to its
+current status or filters it out, even offline. Settled contains inactive
+threads marked as settled in T3 Code. List omits snoozed and settled
+threads. Requests, work in progress and waits take priority over settlement
+and age. Both views exclude subagents.
 
 Use **Inactive main threads** beside **Refresh** to choose **Hide**,
-**Show for** or **Always show** for the remaining threads in both views.
+**Show for** or **Always show** for inactive threads in both views,
+including Settled. The filter leaves Snoozed visible until the wake time.
 For **Show for**, enter a whole number of days starting at 1. The default
 is 7 days. Each day is 24 hours from the main thread’s last activity, even
 offline. Threads with an **Unknown** time stay visible under this limit.
@@ -67,7 +91,7 @@ machines, it keeps checking this Mac and marks earlier remote results
 Box only lists machines, projects and threads. It does not read messages.
 
 Box saves the last complete check for each machine on this Mac. The saved
-details include project and thread titles, which can contain prompt text.
+details include project, group and thread titles, which can contain prompt text.
 Box and Box Dev keep separate results. When you reopen Box, each machine
 starts at **Last known** until its first complete check, even if you just
 quit. You can still open its threads while the grant and any machine link
@@ -77,6 +101,9 @@ When access expires or T3 Code rejects it, Box clears the saved results
 and token. Choose **Reconnect** to approve access again. You can paste a
 different address first. **Disconnect** also removes the address, even
 offline. Box can detect a revocation only when it reaches T3 Code.
+
+If you see **Finish removing access**, choose **Retry** to let Box remove
+the saved token from Keychain on this Mac. Activity checks stay paused.
 
 If Box warns that cleanup failed, removed activity may return after you
 quit. Unlock Keychain or restore write access to Application Support as
@@ -179,10 +206,21 @@ open "target/Box Dev.app"
 ```
 
 The first build downloads the Rust toolchain and the locked dependencies.
-The resulting app needs only macOS. It uses a local ad hoc signature and the
-bundle ID `com.joancaron.box.dev`, separate from Box (`com.joancaron.box`).
+The resulting app needs only macOS. Its bundle ID is `com.joancaron.box.dev`,
+separate from Box (`com.joancaron.box`).
 
-On Home, choose **Base64** or click **Tools**. Type or paste into **Text**.
+Local builds use an ad hoc signature by default. To let Keychain recognize
+Box Dev across rebuilds, run `security find-identity -v -p codesigning`.
+Copy the 40-character fingerprint of your **Apple Development** certificate
+into `.box-dev-identity` at the repository root. Git ignores this file.
+Both `scripts/bundle` and `scripts/dev` use the selected identity and stop
+if it is unavailable. The first launch with this signature may need your
+approval in **Agent activity**.
+
+For hot reload, put the Rune CLI from the revision in `Cargo.lock` and
+`dioxus-cli` 0.7.10 (`dx`) on your PATH, then run `scripts/dev`.
+
+Click **Tools** in the left rail to open Base64. Type or paste into **Text**.
 Use **Copy result** or ⌘↩ to copy the full result. You can also select
 text in either field and press ⌘C. To decode, choose **Decode** or press
 ⌘D, then paste the Base64. The input stays when you change direction.
@@ -190,13 +228,16 @@ Decode ignores spaces, tabs and line breaks. **Clear** discards the session
 and its undo history. It leaves the clipboard unchanged. Home keeps the
 session in memory until you close the window or quit.
 
-Press ⌘B on Base64 to show or hide the Tools drawer. Below 640 pt, the
-drawer overlays the editor. You can also close this overlay with Escape
+Press ⌘B on Base64 to show or hide the Tools drawer. At 1,000 pt and above
+the sidebar shows navigation labels and includes the drawer. In smaller
+windows, the navigation collapses to icons and the drawer docks beside
+them. Below 640 pt it overlays the editor. Close this overlay with Escape
 or by clicking the dimmed area. In either navigation list, use ↑ and ↓
 to select a page. Press Return on Tools or Base64 to focus the input.
 
 Choose **View › Appearance** to follow macOS or keep Box in Light or Dark
-mode. Box and Box Dev save this preference separately.
+mode. Box and Box Dev save this preference separately. Both follow the
+macOS **Increase contrast** and **Reduce motion** settings.
 
 If another app replaces the clipboard during a paste, Box may add or miss
 a leading U+FEFF (byte order mark). Copy the original text again and paste

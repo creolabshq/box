@@ -86,6 +86,7 @@ fn proof(pending: bool) -> Value {
 fn both_machines_publish_independently_and_focus_follows_the_right_copy() {
     let t3 = T3::new();
     let mut app = connect(&t3, Prefs::memory());
+    app.set_viewport((1200., 640.), 1.);
     let (mac, remote) = both(&t3, &mut app);
     complete(&t3, &mut app, mac, json!([trail("running")]));
     let local = card(
@@ -119,6 +120,10 @@ fn both_machines_publish_independently_and_focus_follows_the_right_copy() {
     app.frame(0.);
     press(&mut app, Key::Tab);
     assert_eq!(focused(&app), local);
+    let columns = lanes(&app);
+    assert_eq!(columns[0].1[1], columns[3].1[1]);
+    assert_eq!(columns[1].0, "Snoozed, 0 current");
+    assert_eq!(columns[2].0, "Settled, 0 current");
     press(&mut app, Key::Right);
     assert_eq!(focused(&app), copy);
 
@@ -139,7 +144,7 @@ fn both_machines_publish_independently_and_focus_follows_the_right_copy() {
         (cards(app).get(1) == Some(&last)).then_some(())
     });
     assert_eq!(focused(&app), last);
-    assert_eq!(lanes(&app)[0].0, "In progress, 1 current");
+    assert_eq!(lanes(&app)[0].0, "Working, 1 current");
     let mac = t3.call(&mut app, TOKEN, "t3_project_list");
     complete(&t3, &mut app, mac, json!([trail("running"), proof(false)]));
     wait(&mut app, |app| {
@@ -281,7 +286,7 @@ fn a_slow_machine_ages_during_its_read_without_delaying_manual_or_background_che
     assert!(mac.arguments.get("environmentId").is_none());
     complete(&t3, &mut app, mac, json!([trail("running")]));
     wait(&mut app, |app| {
-        app.find_by_role("group", "In progress, 1 current").ok()
+        app.find_by_role("group", "Working, 1 current").ok()
     });
     click(&mut app, "home");
     click(&mut app, "activity");
@@ -292,7 +297,7 @@ fn a_slow_machine_ages_during_its_read_without_delaying_manual_or_background_che
     assert_eq!(app.next_wake(), Some(Duration::from_millis(500)));
     app.frame(0.5);
     assert_eq!(lanes(&app)[0].0, "Awaiting response, 0 current");
-    assert_eq!(lanes(&app)[1].0, "In progress, 1 current");
+    assert_eq!(lanes(&app)[1].0, "Working, 1 current");
     let last = format!("Last known {}. {request}", when(NOW));
     assert_eq!(cards(&app)[0], last);
     assert_eq!(focused(&app), "Refresh");
@@ -350,7 +355,7 @@ fn lost_discovery_keeps_both_results_but_link_expiry_or_removal_forgets_cedar() 
         complete(&t3, &mut app, mac, json!([trail("running")]));
         let late = threads(&t3, &mut app, remote);
         wait(&mut app, |app| {
-            app.find_by_role("group", "In progress, 1 current").ok()
+            app.find_by_role("group", "Working, 1 current").ok()
         });
         if removed {
             click(&mut app, "refresh");
@@ -476,7 +481,7 @@ fn a_reconnected_machine_waits_for_its_interrupted_request_to_finish() {
         });
     }
     wait(&mut app, |app| {
-        app.find_by_role("group", "In progress, 1 current").ok()
+        app.find_by_role("group", "Working, 1 current").ok()
     });
     assert!(t3.listener.accept().is_err());
     held.reply(json!({"threads":[], "nextCursor":null}));

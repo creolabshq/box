@@ -1,2 +1,3 @@
 [env]
 MACOSX_DEPLOYMENT_TARGET = "15.0"
+BOX_RESOURCES = { value = "resources", relative = true }

@@ -2,11 +2,7 @@
 
 macro_rules! resource {
     ($path:literal) => {
-        include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../resources/",
-            $path
-        ))
+        include_bytes!(concat!(env!("BOX_RESOURCES"), "/", $path))
     };
 }
 
@@ -278,8 +274,10 @@ impl BoxApp {
         } else if COPY_RESULT.matches(event) {
             self.copy(tx);
         } else if ENCODE.matches_tx(event, tx) {
+            tx.instant();
             self.set_direction(Direction::Encode, tx);
         } else if DECODE.matches_tx(event, tx) {
+            tx.instant();
             self.set_direction(Direction::Decode, tx);
         } else {
             return false;
@@ -333,7 +331,7 @@ fn app() -> App<BoxApp> {
         setup: Some(|app: &mut BoxApp, waker| app.work.set_waker(waker)),
         poll: Some(BoxApp::poll),
         on_key: Some(BoxApp::shortcut),
-        ..AppSpec::new(APP.0, (1000., 680.), BoxApp::default, view::window)
+        ..AppSpec::new(APP.0, (1160., 740.), BoxApp::default, view::window)
     };
     // Closing the window only discards the session. Quitting is what installs a staged update.
     App::new(spec)

@@ -21,13 +21,17 @@ fn switching_views_keeps_the_results_and_the_next_check() {
     let entries = cards(&app);
     app.find_by_role("button", &entries[0]).unwrap();
     click(&mut app, "home");
-    click(&mut app, "open-activity");
+    click(&mut app, "activity");
     assert_view(&app, "Kanban");
     assert_eq!(focused(&app), "Kanban");
     app.frame(15.);
     press(&mut app, Key::Right);
     assert_view(&app, "List");
     assert_eq!(focused(&app), "List");
+    assert_eq!(
+        app.presented("View-pill").unwrap().0,
+        app.presented("list").unwrap().0
+    );
     assert!(lanes(&app).is_empty());
     assert_eq!(cards(&app), entries);
     assert!(
@@ -40,10 +44,16 @@ fn switching_views_keeps_the_results_and_the_next_check() {
     assert_eq!(focused(&app), "List");
     press(&mut app, Key::Left);
     assert_view(&app, "Kanban");
-    assert_eq!(lanes(&app)[0].0, "In progress, 1 current");
+    assert_eq!(lanes(&app)[0].0, "Working, 1 current");
     press(&mut app, Key::Tab);
     assert_eq!(focused(&app), "Refresh");
     click(&mut app, "list");
+    app.frame(0.06);
+    let pill = app.presented("View-pill").unwrap().0;
+    assert!(
+        pill[0] > app.presented("kanban").unwrap().0[0]
+            && pill[0] < app.presented("list").unwrap().0[0]
+    );
     app.frame(14.);
     assert!(t3.listener.accept().is_err());
     app.frame(1.);
@@ -134,8 +144,8 @@ fn cedar_keeps_its_own_focus_and_last_known_entries_in_both_views() {
     assert_eq!(board.len(), 4);
     assert_eq!(board[0], local);
     assert_eq!(board[3], maps);
-    assert_eq!(lanes(&app)[0].0, "In progress, 1 current");
-    assert_eq!(lanes(&app)[2].0, "Completed, 0 current");
+    assert_eq!(lanes(&app)[0].0, "Working, 1 current");
+    assert_eq!(lanes(&app)[4].0, "Completed, 0 current");
     let dividers = |app: &App| {
         app.elements()
             .iter()
@@ -150,12 +160,17 @@ fn cedar_keeps_its_own_focus_and_last_known_entries_in_both_views() {
         [format!("t3code://threads/{MAC}/trail")]
     );
     let cedar_key = app.find_by_role("button", &maps).unwrap().key.unwrap();
+    app.wheel_xy(420., 320., -1200., 0.);
+    app.frame(0.);
+    app.settle_all();
     click(&mut app, &cedar_key);
     assert_eq!(focused(&app), maps);
     let route = "t3code://threads/cedar/trail";
     assert_eq!(open::launches(&mut app, &mac, 2)[1], route);
     click(&mut app, "list");
     assert_eq!(focused(&app), maps);
+    let row = app.find_by_role("button", &maps).unwrap();
+    assert!(row.visible[2] >= row.rect[2] - 1.);
     assert_eq!(cards(&app), [0, 2, 1, 3].map(|i| board[i].as_str()));
     assert_eq!(dividers(&app), 1);
     assert!(app.find_by_role("text", &checked).is_ok());
@@ -181,13 +196,113 @@ fn cedar_keeps_its_own_focus_and_last_known_entries_in_both_views() {
     assert_eq!(open::launches(&mut app, &mac, 4)[3], route);
     assert_eq!(focused(&app), maps);
     click(&mut app, "home");
-    click(&mut app, "open-activity");
+    click(&mut app, "activity");
     assert_eq!(focused(&app), "List");
     press(&mut app, Key::Left);
     press(&mut app, Key::Enter);
     assert_eq!(focused(&app), maps);
     assert!(app.take_url_requests().is_empty());
     assert!(app.take_announcements().is_empty());
+}
+
+#[test]
+fn snoozed_threads_wake_in_place_and_settled_threads_open_from_kanban() {
+    let t3 = T3::new();
+    let mac = Arc::new(Mac::default());
+    let mut app = connect_on(&t3, &mac, Prefs::memory());
+    let nap = with(
+        thread("dial", "pocket-radio", "Tune the dial", "running", NOW),
+        json!({"snoozed":true, "snoozedUntil":iso(NOW + 2000)}),
+    );
+    let settled = with(
+        thread("trail", "field-guide", "Index trail maps", "completed", NOW),
+        json!({"settled":true}),
+    );
+    t3.check(&mut app, "dev-grant", projects(), json!([nap, settled]));
+    wait(&mut app, |app| (cards(app).len() == 2).then_some(()));
+    let counts = |app: &App| {
+        lanes(app)
+            .into_iter()
+            .map(|(label, _)| label)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        counts(&app),
+        [
+            "Working, 0 current",
+            "Snoozed, 1 current",
+            "Settled, 1 current"
+        ]
+    );
+    app.focus_by_role("button", &cards(&app)[1]);
+    press(&mut app, Key::Enter);
+    assert_eq!(
+        open::launches(&mut app, &mac, 1),
+        [format!("t3code://threads/{MAC}/trail")]
+    );
+    click(&mut app, "list");
+    assert_eq!(focused(&app), "List");
+    assert!(cards(&app).is_empty());
+    click(&mut app, "kanban");
+    app.focus_by_role("button", &cards(&app)[0]);
+    app.frame(2.);
+    assert_eq!(
+        counts(&app),
+        [
+            "Working, 1 current",
+            "Snoozed, 0 current",
+            "Settled, 1 current"
+        ]
+    );
+    assert!(focused(&app).starts_with("Tune the dial. In progress."));
+    assert!(t3.listener.accept().is_err());
+}
+
+#[test]
+fn scrollbars_follow_overflow_and_drag_the_board_without_moving_focus() {
+    let t3 = T3::new();
+    let mut app = connect(&t3, Prefs::memory());
+    app.set_system_scroll_bars(rune::ScrollBars::WhenScrolling);
+    app.set_viewport((460., 400.), 1.);
+    let rows = ["a", "b", "c", "d", "e"].map(|id| thread(id, "field-guide", id, "running", NOW));
+    t3.check(&mut app, "dev-grant", projects(), rows.into());
+    wait(&mut app, |app| (cards(app).len() == 5).then_some(()));
+    click(&mut app, "activity");
+    press(&mut app, Key::Down);
+    let first = focused(&app);
+    let thumbs = |app: &mut App| {
+        app.frame(1.);
+        app.settle_all();
+        app.elements()
+            .into_iter()
+            .filter(|e| e.key.as_deref() == Some("thumb") && e.opacity > 0.)
+            .map(|e| e.visible)
+            .filter(|[_, _, w, h]| *w > 0. && *h > 0.)
+            .collect::<Vec<_>>()
+    };
+    let bars = thumbs(&mut app);
+    assert_eq!(bars.len(), 2);
+    let [left, top, width, height] = app.presented("activity-threads").unwrap().0;
+    assert!(
+        bars.iter()
+            .all(|[x, y, _, _]| *x >= left + width || *y >= top + height)
+    );
+    let [x, y, w, h] = bars.into_iter().find(|r| r[2] > r[3]).unwrap();
+    let (x, y) = (x + w / 2., y + h / 2.);
+    app.pointer_move(x, y);
+    app.pointer_down(x, y);
+    app.pointer_move(440., y);
+    app.frame(1. / 60.);
+    app.pointer_up(440., y);
+    app.frame(0.);
+    assert!(lanes(&app)[0].1[0] < 0.);
+    assert_eq!(focused(&app), first);
+    click(&mut app, "list");
+    let bars = thumbs(&mut app);
+    assert_eq!(bars.len(), 1);
+    assert!(bars[0][3] > bars[0][2]);
+    app.set_viewport((1160., 820.), 1.);
+    assert!(thumbs(&mut app).is_empty());
 }
 
 #[test]
@@ -198,20 +313,30 @@ fn an_unchanged_check_leaves_the_scroll_position_alone() {
     app.set_wall_time(UNIX_EPOCH + Duration::from_millis(NOW as u64 + 45_000));
     let threads = json!([
         thread("trail", "field-guide", "Index trail maps", "running", NOW),
+        thread("peak", "field-guide", "Check elevations", "running", NOW),
+        thread("pass", "field-guide", "Check passes", "running", NOW),
+        thread("lake", "field-guide", "Check water levels", "running", NOW),
+        thread("hut", "field-guide", "Check cabins", "running", NOW),
         thread("dial", "pocket-radio", "Tune the dial", "waiting", NOW),
         thread("proof", "almanac", "Print the proof", "failed", NOW),
+        thread("atlas", "almanac", "Print the atlas", "completed", NOW),
     ]);
     t3.check(&mut app, "dev-grant", projects(), threads.clone());
-    wait(&mut app, |app| (cards(app).len() == 3).then_some(()));
+    wait(&mut app, |app| (cards(app).len() == 8).then_some(()));
     click(&mut app, "activity");
     press(&mut app, Key::Down);
     let first = focused(&app);
     app.wheel(240., 240., -800.);
     app.frame(0.);
     app.settle_all();
-    let top = |app: &App| app.find_by_role("button", &first).unwrap().rect[1];
-    let before = top(&app);
-    assert!(before < 0.);
+    app.wheel_xy(240., 240., -1600., 0.);
+    app.frame(0.);
+    app.settle_all();
+    let position = |app: &App| app.find_by_role("button", &first).unwrap().rect;
+    let before = position(&app);
+    assert!(before[0] < 0. && before[1] < 0., "{before:?}");
+    let [x, _, w, _] = lanes(&app).last().unwrap().1;
+    assert!(x > 0. && x + w <= 460.);
     app.frame(30.);
     t3.check(&mut app, "dev-grant", projects(), threads);
     wait(&mut app, |app| {
@@ -220,7 +345,48 @@ fn an_unchanged_check_leaves_the_scroll_position_alone() {
     });
     app.settle_all();
     assert_eq!(focused(&app), first);
-    assert_eq!(top(&app), before);
+    assert_eq!(position(&app), before);
+}
+
+#[test]
+fn regrouping_a_thread_keeps_its_keyboard_focus() {
+    let t3 = T3::new();
+    let mut app = connect(&t3, Prefs::memory());
+    let trail = thread("trail", "field-guide", "Index trail maps", "running", NOW);
+    let dial = thread(
+        "dial",
+        "pocket-radio",
+        "Tune the dial",
+        "running",
+        NOW - MINUTE,
+    );
+    let grouped = with(
+        trail.clone(),
+        json!({"group":{"id":"review", "name":"Map review"}}),
+    );
+    t3.check(
+        &mut app,
+        "dev-grant",
+        projects(),
+        json!([trail.clone(), dial.clone()]),
+    );
+    wait(&mut app, |app| (cards(app).len() == 2).then_some(()));
+    app.focus_by_role("button", &cards(&app)[0]);
+    app.frame(0.);
+    assert!(focused(&app).starts_with("Index trail maps"));
+    for (thread, in_group) in [(grouped, true), (trail, false)] {
+        app.frame(30.);
+        t3.check(
+            &mut app,
+            "dev-grant",
+            projects(),
+            json!([thread, dial.clone()]),
+        );
+        wait(&mut app, |app| {
+            (cards(app)[0].contains("Map review") == in_group).then_some(())
+        });
+        assert_eq!(focused(&app), cards(&app)[0]);
+    }
 }
 
 #[test]
